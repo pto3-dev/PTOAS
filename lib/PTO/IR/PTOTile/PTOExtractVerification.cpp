@@ -433,7 +433,148 @@ static LogicalResult verifyTExtractA5(TExtractOp op) {
   return success();
 }
 
+static bool hasA1FullExtractExtent(Value value, pto::TileBufType tile) {
+  if (tile.getShape().size() != 2 || tile.getValidShape().size() != 2)
+    return false;
+  auto allocation = value.getDefiningOp<pto::AllocTileOp>();
+  for (unsigned axis = 0; axis < 2; ++axis) {
+    std::optional<int64_t> valid = tile.getValidShape()[axis];
+    if (ShapedType::isDynamic(*valid)) {
+      if (!allocation)
+        return false;
+      auto extent = axis == 0 ? allocation.getValidRow() : allocation.getValidCol();
+      valid = extent ? mlir::getConstantIntValue(extent) : std::nullopt;
+    }
+    if (!valid || *valid != tile.getShape()[axis])
+      return false;
+  }
+  return true;
+}
+
+static LogicalResult verifyTExtractA1(TExtractOp op) {
+  auto source = dyn_cast<pto::TileBufType>(op.getSrc().getType());
+  auto target = dyn_cast<pto::TileBufType>(op.getDst().getType());
+  auto srcSpace = getPTOMemorySpaceEnum(op.getSrc().getType());
+  auto dstSpace = getPTOMemorySpaceEnum(op.getDst().getType());
+  if (source && target && srcSpace == pto::AddressSpace::VEC &&
+      dstSpace == pto::AddressSpace::VEC) {
+    // A1-only raw NZ row packing. Keep ordinary ND and non-A1 paths unchanged.
+    const bool rawNZ = source.getShape().size() == 2 && source.getShape()[0] == 16 &&
+        source.getShape()[1] >= 16 && (source.getShape()[1] <= (source.getElementType().isF32() ? 128 : 512) || (source.getElementType().isF16() && source.getShape()[1] == 768)) &&
+        source.getShape()[1] % 16 == 0 &&
+        (source.getElementType().isInteger(32) || source.getElementType().isF16() || source.getElementType().isF32()) &&
+        source.getBLayoutValueI32() == static_cast<int32_t>(pto::BLayout::ColMajor) &&
+        source.getSLayoutValueI32() == static_cast<int32_t>(pto::SLayout::RowMajor) &&
+        source.getSFractalSizeI32() == (source.getElementType().isF16() ? 512 : 1024) && source.getCompactModeI32() == 0;
+    if (rawNZ) {
+      const bool rowCount = target.getShape().size() == 2 && (source.getElementType().isF32()
+          ? target.getShape()[0] >= 1 && target.getShape()[0] <= 16 : target.getShape()[0] == 1);
+      if (!rowCount ||
+          target.getShape()[1] != source.getShape()[1] || target.getElementType() != source.getElementType() ||
+          !isRowMajorNoneBoxND(target) || target.getSFractalSizeI32() != 512 ||
+          target.getCompactModeI32() != 0 || !hasA1FullExtractExtent(op.getSrc(), source) ||
+          !hasA1FullExtractExtent(op.getDst(), target) || op.getFp() || op.getPreQuantScalar() ||
+          op.getAccToVecModeAttr() || op.getReluPreMode() != pto::ReluPreMode::NoRelu)
+        return op.emitOpError("A1 raw NZ row extraction requires full INT32 NZ16xN to ND1xN without fused modes.");
+      auto row = mlir::getConstantIntValue(op.getIndexRow());
+      auto col = mlir::getConstantIntValue(op.getIndexCol());
+      if ((row && (*row < 0 || *row > 16 - target.getShape()[0])) || !col || *col != 0)
+        return op.emitOpError(source.getElementType().isF32()
+            ? "A1 FP32 raw NZ row window must fit16 rows at column0."
+            : "A1 raw NZ row extraction requires lane0..15 and column0.");
+      return verifyNonNegativeIndexRowCol(*op.getOperation(), op.getIndexRow(), op.getIndexCol(),
+                                         /*includeIndexAndIntOpsInConstFold=*/true);
+    }
+    if (source.getShape().size() != 2 || target.getShape().size() != 2 ||
+        source.getElementType() != target.getElementType() ||
+        (!source.getElementType().isF16() && !source.getElementType().isF32()) ||
+        !isRowMajorNoneBoxND(source) || !isRowMajorNoneBoxND(target) ||
+        !hasA1FullExtractExtent(op.getSrc(), source) || !hasA1FullExtractExtent(op.getDst(), target) ||
+        target.getShape()[0] <= 0 || target.getShape()[1] <= 0 ||
+        target.getShape()[0] > source.getShape()[0] || target.getShape()[1] > source.getShape()[1] ||
+        op.getFp() || op.getPreQuantScalar() || op.getAccToVecModeAttr() ||
+        op.getReluPreMode() != pto::ReluPreMode::NoRelu)
+      return op.emitOpError("A1 Vec extract requires matching full FP16/FP32 ND tiles without fused modes.");
+    const int64_t block = source.getElementType().isF16() ? 16 : 8;
+    if (source.getShape()[1] % block || target.getShape()[1] % block)
+      return op.emitOpError("A1 Vec extract requires 32-byte-aligned physical rows.");
+    auto row = mlir::getConstantIntValue(op.getIndexRow());
+    auto col = mlir::getConstantIntValue(op.getIndexCol());
+    if ((row && (*row < 0 || *row > 65535 || *row > source.getShape()[0] - target.getShape()[0])) ||
+        (col && (*col < 0 || *col > 65535 || *col % block ||
+                 *col > source.getShape()[1] - target.getShape()[1])))
+      return op.emitOpError("A1 Vec extract offsets must be aligned, in bounds and fit uint16.");
+    return verifyNonNegativeIndexRowCol(*op.getOperation(), op.getIndexRow(), op.getIndexCol(),
+                                       /*includeIndexAndIntOpsInConstFold=*/true);
+  }
+  if (source && target && srcSpace == pto::AddressSpace::MAT) {
+    const bool left = dstSpace == pto::AddressSpace::LEFT;
+    const auto longKRow = mlir::getConstantIntValue(op.getIndexRow());
+    const auto longKCol = mlir::getConstantIntValue(op.getIndexCol());
+    // The single-column-fractal SRow Mat carrier uses native transpose=true.
+    // All other A1 extract profiles, and every non-A1 verifier, stay unchanged.
+    const bool longKRight = dstSpace == pto::AddressSpace::RIGHT &&
+        source.getElementType().isF16() && target.getElementType().isF16() &&
+        source.getShape().size() == 2 && target.getShape().size() == 2 &&
+        source.getShape()[0] == 1024 && source.getShape()[1] == 16 &&
+        target.getShape() == source.getShape() &&
+        hasA1FullExtractExtent(op.getSrc(), source) && hasA1FullExtractExtent(op.getDst(), target) &&
+        (source.getBLayoutValueI32() == static_cast<int32_t>(pto::BLayout::RowMajor) ||
+         source.getBLayoutValueI32() == static_cast<int32_t>(pto::BLayout::ColMajor)) &&
+        source.getSLayoutValueI32() == static_cast<int32_t>(pto::SLayout::RowMajor) &&
+        target.getBLayoutValueI32() == static_cast<int32_t>(pto::BLayout::RowMajor) &&
+        target.getSLayoutValueI32() == static_cast<int32_t>(pto::SLayout::ColMajor) &&
+        source.getSFractalSizeI32() == 512 && target.getSFractalSizeI32() == 512 &&
+        longKRow && longKCol && *longKRow == 0 && *longKCol == 0;
+    if ((!left && dstSpace != pto::AddressSpace::RIGHT) ||
+        source.getShape().size() != 2 || target.getShape().size() != 2 ||
+        (left ? (source.getShape()[0] != target.getShape()[0] ||
+                 source.getValidShape()[0] != target.getValidShape()[0] ||
+                 target.getShape()[1] > source.getShape()[1])
+              : (source.getShape()[1] != target.getShape()[1] ||
+                 source.getValidShape()[1] != target.getValidShape()[1] ||
+                 target.getShape()[0] > source.getShape()[0])) ||
+        source.getElementType() != target.getElementType() ||
+        (!source.getElementType().isF16() && !source.getElementType().isInteger(8)) ||
+        target.getBLayoutValueI32() != static_cast<int32_t>(pto::BLayout::RowMajor) ||
+        target.getSLayoutValueI32() != static_cast<int32_t>(left ? pto::SLayout::RowMajor :
+                                                                  pto::SLayout::ColMajor) ||
+        (source.getSLayoutValueI32() != target.getSLayoutValueI32() && !longKRight) ||
+        op.getFp() || op.getPreQuantScalar() || op.getAccToVecModeAttr() ||
+        op.getReluPreMode() != pto::ReluPreMode::NoRelu)
+      return op.emitOpError("A1 Mat extract requires matching full ZZ Left or ZN Right.");
+    auto row = mlir::getConstantIntValue(op.getIndexRow());
+    auto col = mlir::getConstantIntValue(op.getIndexCol());
+    const int64_t block = source.getElementType().isInteger(8) ? 32 : 16;
+    const auto offset = left ? col : row;
+    const auto other = left ? row : col;
+    const auto limit = left ? source.getShape()[1] - target.getShape()[1]
+                            : source.getShape()[0] - target.getShape()[0];
+    if ((other && *other != 0) || (offset && (*offset < 0 || *offset % block != 0 || *offset > limit)))
+      return op.emitOpError("A1 Mat extract requires bounded aligned K slices into ZZ Left or ZN Right.");
+    return verifyNonNegativeIndexRowCol(*op.getOperation(), op.getIndexRow(), op.getIndexCol(),
+                                       /*includeIndexAndIntOpsInConstFold=*/true);
+  }
+  if (!source || !target || srcSpace != pto::AddressSpace::ACC || dstSpace != pto::AddressSpace::VEC ||
+      source.getShape().size() != 2 || target.getShape().size() != 2 ||
+      target.getShape()[0] != source.getShape()[0] || target.getShape()[1] != 16 ||
+      target.getValidShape()[0] != source.getValidShape()[0] ||
+      source.getElementType() != target.getElementType() ||
+      (!source.getElementType().isF32() && !source.getElementType().isInteger(32)) ||
+      source.getBLayoutValueI32() != static_cast<int32_t>(pto::BLayout::ColMajor) ||
+      source.getSLayoutValueI32() != static_cast<int32_t>(pto::SLayout::RowMajor) ||
+      !isRowMajorNoneBoxND(target) || op.getFp() || op.getPreQuantScalar() ||
+      op.getAccToVecModeAttr() || op.getReluPreMode() != pto::ReluPreMode::NoRelu)
+    return op.emitOpError("A1 extract requires matching FP32/INT32 NZ Acc and full-height ND Mx16 Vec.");
+  return verifyNonNegativeIndexRowCol(*op.getOperation(), op.getIndexRow(), op.getIndexCol(),
+                                      /*includeIndexAndIntOpsInConstFold=*/true);
+}
+
 mlir::LogicalResult mlir::pto::TExtractOp::verify() {
+  auto arch = getVerifierArchName(getOperation());
+  if ((arch && arch->equals_insensitive("a1")) ||
+      (!arch && getPTOParserTargetArch(getContext()) == PTOParserTargetArch::A1))
+    return verifyTExtractA1(*this);
   if (isa<pto::ConvTileBufType>(getSrc().getType())) {
     const bool allowLowPrecision =
         getVerifierTargetArch(getOperation()) == VerifierTargetArch::A5;
@@ -482,4 +623,64 @@ static FailureOr<TInsertCommon> verifyTInsertCommon(TInsertOp op,
       op, op.getSrc(), op.getDst(), op.getIndexRow(), op.getIndexCol(),
       allowLowPrecision, /*includeIndexAndIntOpsInConstFold=*/true,
       /*insert=*/true);
+}
+mlir::pto::PIPE mlir::pto::TExtractOp::getPipe() {
+      // Align with pto-isa TEXTRACT op classes:
+      //   - TEXTRACT_M2LR : MAT -> LEFT/RIGHT (and scaling-like targets) (MTE1)
+      //   - TEXTRACT_V2M  : VEC -> MAT       (FIX)
+      //   - TEXTRACT_A2M  : ACC -> MAT       (FIX)
+      // For pure UB slices (VEC -> VEC), treat as vector pipe.
+      auto getASFromType = [](Type ty)
+          -> std::optional<::mlir::pto::AddressSpace> {
+        if (auto tb = llvm::dyn_cast<::mlir::pto::TileBufType>(ty)) {
+          if (auto as = llvm::dyn_cast_or_null<::mlir::pto::AddressSpaceAttr>(
+                  tb.getMemorySpace()))
+            return as.getAddressSpace();
+          return std::nullopt;
+        }
+        if (auto ct = llvm::dyn_cast<::mlir::pto::ConvTileBufType>(ty)) {
+          if (auto as = llvm::dyn_cast_or_null<::mlir::pto::AddressSpaceAttr>(
+                  ct.getMemorySpace()))
+            return as.getAddressSpace();
+          return std::nullopt;
+        }
+        return std::nullopt;
+      };
+
+      auto sOpt = getASFromType(getSrc().getType());
+      auto dOpt = getASFromType(getDst().getType());
+      if (!sOpt.has_value() || !dOpt.has_value())
+        return ::mlir::pto::PIPE::PIPE_V;
+
+      const auto s = sOpt.value();
+      const auto d = dOpt.value();
+      if (s == ::mlir::pto::AddressSpace::ACC && d == ::mlir::pto::AddressSpace::VEC) {
+        if (::mlir::pto::isTargetArchA1(getOperation()))
+          return ::mlir::pto::PIPE::PIPE_V;
+      }
+
+      if (s == ::mlir::pto::AddressSpace::MAT &&
+          (d == ::mlir::pto::AddressSpace::LEFT ||
+           d == ::mlir::pto::AddressSpace::RIGHT ||
+           d == ::mlir::pto::AddressSpace::BIAS ||
+           d == ::mlir::pto::AddressSpace::SCALING)) {
+        return ::mlir::pto::PIPE::PIPE_MTE1;
+      }
+
+      if ((s == ::mlir::pto::AddressSpace::VEC &&
+           d == ::mlir::pto::AddressSpace::MAT) ||
+          (s == ::mlir::pto::AddressSpace::ACC &&
+           (d == ::mlir::pto::AddressSpace::MAT ||
+            d == ::mlir::pto::AddressSpace::VEC))) {
+        return ::mlir::pto::PIPE::PIPE_FIX;
+      }
+
+      if (s == ::mlir::pto::AddressSpace::VEC &&
+          d == ::mlir::pto::AddressSpace::VEC) {
+        return ::mlir::pto::PIPE::PIPE_V;
+      }
+
+      // Default to vector pipe for unmatched combinations.
+      return ::mlir::pto::PIPE::PIPE_V;
+
 }

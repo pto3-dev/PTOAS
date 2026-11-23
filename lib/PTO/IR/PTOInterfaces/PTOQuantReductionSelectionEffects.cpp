@@ -136,7 +136,16 @@ void TSelOp::getEffects(
   // A5 lowering does not consume tmp for TSEL; modeling tmp as a scratch
   // write inflates local-memory planning and can trigger false vec-overflow
   // diagnostics.
-  addA2A3ScratchEffects(effects, getOperation(), getTmpMutable());
+  if (getTargetArch(getOperation()) == PTOArch::A1) {
+    auto scratch = getTmpMutable();
+    if (!scratch.empty()) {
+      OpOperand& operand = *scratch.begin();
+      addEffect(effects, &operand, MemoryEffects::Read::get());
+      addEffect(effects, &operand, MemoryEffects::Write::get());
+    }
+  } else {
+    addA2A3ScratchEffects(effects, getOperation(), getTmpMutable());
+  }
   PTO_ADD_WRITE(effects, getDstMutable());
 }
 

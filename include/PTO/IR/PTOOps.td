@@ -4602,61 +4602,7 @@ def TExtractOp : PTO_TOp<"textract", [
   }];
 
   let extraClassDeclaration = [{
-    ::mlir::pto::PIPE getPipe() {
-      // Align with pto-isa TEXTRACT op classes:
-      //   - TEXTRACT_M2LR : MAT -> LEFT/RIGHT (and scaling-like targets) (MTE1)
-      //   - TEXTRACT_V2M  : VEC -> MAT       (FIX)
-      //   - TEXTRACT_A2M  : ACC -> MAT       (FIX)
-      // For pure UB slices (VEC -> VEC), treat as vector pipe.
-      auto getASFromType = [](Type ty)
-          -> std::optional<::mlir::pto::AddressSpace> {
-        if (auto tb = llvm::dyn_cast<::mlir::pto::TileBufType>(ty)) {
-          if (auto as = llvm::dyn_cast_or_null<::mlir::pto::AddressSpaceAttr>(
-                  tb.getMemorySpace()))
-            return as.getAddressSpace();
-          return std::nullopt;
-        }
-        if (auto ct = llvm::dyn_cast<::mlir::pto::ConvTileBufType>(ty)) {
-          if (auto as = llvm::dyn_cast_or_null<::mlir::pto::AddressSpaceAttr>(
-                  ct.getMemorySpace()))
-            return as.getAddressSpace();
-          return std::nullopt;
-        }
-        return std::nullopt;
-      };
-
-      auto sOpt = getASFromType(getSrc().getType());
-      auto dOpt = getASFromType(getDst().getType());
-      if (!sOpt.has_value() || !dOpt.has_value())
-        return ::mlir::pto::PIPE::PIPE_V;
-
-      const auto s = sOpt.value();
-      const auto d = dOpt.value();
-
-      if (s == ::mlir::pto::AddressSpace::MAT &&
-          (d == ::mlir::pto::AddressSpace::LEFT ||
-           d == ::mlir::pto::AddressSpace::RIGHT ||
-           d == ::mlir::pto::AddressSpace::BIAS ||
-           d == ::mlir::pto::AddressSpace::SCALING)) {
-        return ::mlir::pto::PIPE::PIPE_MTE1;
-      }
-
-      if ((s == ::mlir::pto::AddressSpace::VEC &&
-           d == ::mlir::pto::AddressSpace::MAT) ||
-          (s == ::mlir::pto::AddressSpace::ACC &&
-           (d == ::mlir::pto::AddressSpace::MAT ||
-            d == ::mlir::pto::AddressSpace::VEC))) {
-        return ::mlir::pto::PIPE::PIPE_FIX;
-      }
-
-      if (s == ::mlir::pto::AddressSpace::VEC &&
-          d == ::mlir::pto::AddressSpace::VEC) {
-        return ::mlir::pto::PIPE::PIPE_V;
-      }
-
-      // Default to vector pipe for unmatched combinations.
-      return ::mlir::pto::PIPE::PIPE_V;
-    }
+    ::mlir::pto::PIPE getPipe();
     ::mlir::MutableOperandRange getDpsInitsMutable() { return getDstMutable(); }
   }];
 }
@@ -4759,6 +4705,7 @@ def TFillPadOp : PTO_TOp<"tfillpad", [
   let arguments = (ins
     PTODpsType:$src,
     PTODpsType:$dst,
+    Optional<PTODpsType>:$tmp,
     OptionalAttr<PTO_PadValueAttr>:$padValue
   );
 
@@ -4768,6 +4715,7 @@ def TFillPadOp : PTO_TOp<"tfillpad", [
 
   let assemblyFormat = [{
     `ins`  `(` $src `:` qualified(type($src)) `)`
+    (`tmp` `(` $tmp^ `:` qualified(type($tmp)) `)`)?
     `outs` `(` $dst `:` qualified(type($dst) ) `)`
     attr-dict
   }];
@@ -4790,7 +4738,7 @@ def TFillPadOp : PTO_TOp<"tfillpad", [
       if (sOpt.has_value() && dOpt.has_value() &&
           sOpt.value() == ::mlir::pto::AddressSpace::MAT &&
           dOpt.value() == ::mlir::pto::AddressSpace::MAT)
-        return ::mlir::pto::PIPE::PIPE_MTE1;
+        return getTmp() ? ::mlir::pto::PIPE::PIPE_MTE3 : ::mlir::pto::PIPE::PIPE_MTE1;
       return ::mlir::pto::PIPE::PIPE_V;
     }
     ::mlir::MutableOperandRange getDpsInitsMutable() { return getDstMutable(); }
@@ -5615,6 +5563,39 @@ def TQuantMxOp : PTO_TOp<"tquant.mx", [
 //===----------------------------------------------------------------------===//
 // TDequantOp
 //===----------------------------------------------------------------------===//
+
+def TDequantChannelOp : PTO_TOp<"tdequant.channel", [
+  PTO_DpsInitOpInterface, OpPipeInterface,
+  DeclareOpInterfaceMethods<MemoryEffectsOpInterface>
+]> {
+  let summary = "Native INT32-to-FP16 channel dequantization with packed scale words.";
+  let description = [{
+    Preserves native channel dequantization and source valid rows. INT64 scales
+    carry native 64-bit words, one per channel, not integer multipliers.
+    Unlike tdequant this is not a per-row floating scale/offset formula.
+    A1 reads INT32 ND Mx16 and INT64 ND 1x16 Vec, writes FP16 ND Mx16 Vec,
+    and uses explicit INT32 NZ Acc scratch. PTOMaterializeImplicitTmp supplies
+    omitted scratch before PlanMemory. Skipping PlanMemory requires explicit
+    scratch. All buffers and effects are visible; no fixed hidden allocation.
+    Direct A1 Acc input additionally supports full NZ INT32 16xN (N16..512
+    by16, or N768), full packed INT64 1xN Vec scales and full FP16 NZ512 output.
+    This direct form has no scratch and preserves the native per16-channel
+    VDEQ16 rounding boundary. Other targets reject these forms until qualified.
+  }];
+  let arguments = (ins PTODpsType:$src, PTODpsType:$scale,
+                       Optional<PTODpsType>:$tmp, PTODpsType:$dst);
+  let results = (outs);
+  let hasVerifier = 1;
+  let assemblyFormat = [{
+    `ins` `(` $src `,` $scale `:` qualified(type($src)) `,` qualified(type($scale))
+      (`tmp` $tmp^ `:` qualified(type($tmp)))? `)`
+    `outs` `(` $dst `:` qualified(type($dst)) `)` attr-dict
+  }];
+  let extraClassDeclaration = [{
+    ::mlir::pto::PIPE getPipe() { return ::mlir::pto::PIPE::PIPE_V; }
+    ::mlir::MutableOperandRange getDpsInitsMutable() { return getDstMutable(); }
+  }];
+}
 
 def TDequantOp : PTO_TOp<"tdequant", [
   PTO_DpsInitOpInterface,

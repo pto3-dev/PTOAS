@@ -11,6 +11,7 @@
 
 #include "PTO/IR/PTO.h"
 #include <cstdint>
+#include <optional>
 
 namespace mlir::pto {
 
@@ -39,6 +40,10 @@ inline A1MemorySpec getA1MemorySpec(AddressSpace space)
             return {0, 1};
     }
 }
+
+// Physical row axis for a static rank-3/4 ND partition with one non-singleton
+// leading axis. Full logical bounds and terminal DMA use are validated separately.
+std::optional<unsigned> getA1NDTransferRowAxis(PartitionTensorViewType partition);
 
 // Materialize full valid shapes only when both allocation operands prove them.
 void normalizeA1StaticValidShapes(ModuleOp module);

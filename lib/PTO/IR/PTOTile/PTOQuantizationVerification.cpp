@@ -283,3 +283,72 @@ struct TQuantMxA5 {
   int64_t srcRows, srcCols, srcPhysicalRows, srcPhysicalCols;
   int64_t pack, dstValidCols, groups;
 };
+
+mlir::LogicalResult mlir::pto::TDequantChannelOp::verify() {
+  if (!isTargetArchA1(getOperation()))
+    return emitOpError("packed channel dequantization is only validated for A1");
+  auto src = dyn_cast<TileBufType>(getSrc().getType());
+  auto scale = dyn_cast<TileBufType>(getScale().getType());
+  auto dst = dyn_cast<TileBufType>(getDst().getType());
+  if (!src || !scale || !dst)
+    return emitOpError("requires explicit tile-buffer operands");
+  auto space = [](TileBufType type) { return getPTOMemorySpaceEnum(type); };
+  if ((space(src) != AddressSpace::VEC && space(src) != AddressSpace::ACC) ||
+      space(scale) != AddressSpace::VEC || space(dst) != AddressSpace::VEC ||
+      !src.getElementType().isInteger(32) || !scale.getElementType().isInteger(64) || !dst.getElementType().isF16())
+    return emitOpError(space(src) == AddressSpace::ACC
+        ? "requires INT32 Vec/Acc, packed INT64 Vec scales and FP16 Vec output"
+        : "requires INT32 Vec, packed INT64 Vec scales and FP16 Vec output");
+  auto staticValidShape = [](Value value) {
+    auto type = cast<TileBufType>(value.getType());
+    SmallVector<int64_t> valid(type.getValidShape());
+    if (valid.size() != 2) return valid;
+    if (auto alloc = value.getDefiningOp<AllocTileOp>()) {
+      const Value extents[] = {alloc.getValidRow(), alloc.getValidCol()};
+      for (unsigned axis = 0; axis < 2; ++axis) {
+        if (ShapedType::isDynamic(valid[axis]) && extents[axis]) {
+          if (auto constant = getConstIndexValue(extents[axis]))
+            valid[axis] = *constant;
+        }
+      }
+    }
+    return valid;
+  };
+  auto shape = src.getShape();
+  auto valid = staticValidShape(getSrc());
+  auto dstValid = staticValidShape(getDst());
+  auto scaleValid = staticValidShape(getScale());
+  if (space(src) == AddressSpace::ACC) {
+    const auto columns = shape.size() == 2 ? shape[1] : 0;
+    if (shape.size() != 2 || shape[0] != 16 || columns < 16 || (columns > 512 && columns != 768) || columns % 16 ||
+        ArrayRef<int64_t>(valid) != shape || dst.getShape() != shape || dstValid != valid ||
+        scale.getShape() != ArrayRef<int64_t>({1, columns}) || ArrayRef<int64_t>(scaleValid) != scale.getShape() ||
+        src.getBLayoutValueI32() != 1 || src.getSLayoutValueI32() != 1 || src.getSFractalSizeI32() != 1024 ||
+        dst.getBLayoutValueI32() != 1 || dst.getSLayoutValueI32() != 1 || dst.getSFractalSizeI32() != 512 ||
+        scale.getBLayoutValueI32() != 0 || scale.getSLayoutValueI32() != 0 ||
+        src.getCompactModeI32() != 0 || dst.getCompactModeI32() != 0 || scale.getCompactModeI32() != 0 || getTmp())
+      return emitOpError("direct Acc channel dequantization requires full NZ INT32/FP16 16xN, N16..512 by16 or N768, full ND scales and no scratch");
+    return success();
+  }
+  if (shape.size() != 2 || shape[0] < 16 || shape[0] > 2048 || shape[0] % 16 || shape[1] != 16 ||
+      valid.size() != 2 || valid[0] <= 0 || valid[0] > shape[0] || shape[0] - valid[0] >= 16 || valid[1] != 16 ||
+      dst.getShape() != shape || dstValid != valid ||
+      scale.getShape() != ArrayRef<int64_t>({1, 16}) || ArrayRef<int64_t>(scaleValid) != scale.getShape())
+    return emitOpError("requires matching aligned Mx16 panels, preserved valid rows and full 1x16 scales");
+  if (src.getBLayoutValueI32() != 0 || src.getSLayoutValueI32() != 0 ||
+      dst.getBLayoutValueI32() != 0 || dst.getSLayoutValueI32() != 0 ||
+      scale.getBLayoutValueI32() != 0 || scale.getSLayoutValueI32() != 0)
+    return emitOpError("requires contiguous ND Vec source, output and scales");
+  if (getTmp()) {
+    auto tmp = dyn_cast<TileBufType>(getTmp().getType());
+    if (!tmp)
+      return emitOpError("requires matching INT32 NZ Acc scratch with preserved valid rows");
+    auto tmpValid = staticValidShape(getTmp());
+    if (space(tmp) != AddressSpace::ACC || !tmp.getElementType().isInteger(32) ||
+        tmp.getShape() != shape || (tmpValid != valid && ArrayRef<int64_t>(tmpValid) != shape) ||
+        tmp.getBLayoutValueI32() != 1 ||
+        tmp.getSLayoutValueI32() != 1 || tmp.getSFractalSizeI32() != 1024)
+      return emitOpError("requires matching INT32 NZ Acc scratch with preserved valid rows");
+  }
+  return success();
+}

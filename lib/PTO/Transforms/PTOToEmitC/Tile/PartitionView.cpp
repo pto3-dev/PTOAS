@@ -12,6 +12,7 @@ constexpr unsigned kPartitionStrideDimCount = 5;
 constexpr unsigned kPartitionViewPatternBenefit = 2;
 
 #include "../PTOToEmitCEmitters.h"
+#include "PTO/Support/A1Target.h"
 #include "TileInternal.h"
 
 using namespace mlir;
@@ -137,9 +138,21 @@ auto layout = resolveLayoutForGlobalTensor(op.getOperation(), op.getSource());
 std::string layoutString =
     convLayout ? convLayoutToEmitCString(*convLayout)
                : (layout ? layoutToEmitCString(*layout) : "pto::Layout::ND");
+SmallVector<int64_t> physicalShape(resultType.getShape());
+SmallVector<Value> physicalSizes(adaptor.getSizes());
+SmallVector<Value> physicalStrides(sourceStrides.begin(), sourceStrides.end());
+if (getTargetArch(op.getOperation()) == PTOArch::A1) {
+  if (auto row = getA1NDTransferRowAxis(resultType)) {
+    // The full logical base offset above is already applied. Only the terminal
+    // DMA descriptor is projected; all selected singleton coordinates remain.
+    physicalShape = {physicalShape[*row], physicalShape.back()};
+    physicalSizes = {physicalSizes[*row], physicalSizes.back()};
+    physicalStrides = {physicalStrides[*row], physicalStrides.back()};
+  }
+}
 auto result = buildRuntimeGlobalTensor(
     rewriter, op.getLoc(), ptr, resultType.getElementType(),
-    resultType.getShape(), adaptor.getSizes(), sourceStrides, layoutString);
+    physicalShape, physicalSizes, physicalStrides, layoutString);
 if (failed(result))
   return rewriter.notifyMatchFailure(
       op, "failed to build partition GlobalTensor descriptor");
@@ -290,12 +303,20 @@ struct PTOPartitionViewStaticToEmitC
     };
     Value ptr = applyPartitionOffsetTerms(rewriter, op.getLoc(), data,
                                            inputs, indexTy, mkIndex);
+    SmallVector<int64_t> physicalShape(resTy.getShape());
+    SmallVector<int64_t> physicalStrides(inputs.srcStrides);
+    if (getTargetArch(op.getOperation()) == PTOArch::A1) {
+      if (auto row = getA1NDTransferRowAxis(resTy)) {
+        physicalShape = {physicalShape[*row], physicalShape.back()};
+        physicalStrides = {physicalStrides[*row], physicalStrides.back()};
+      }
+    }
     auto resultOr = buildGlobalTensorViewFromPointer(
-        rewriter, op.getLoc(), ptr, resTy.getElementType(), resTy.getShape(),
-        inputs.srcStrides,
+        rewriter, op.getLoc(), ptr, resTy.getElementType(), physicalShape,
+        physicalStrides,
         getSpecialGlobalTensorTypeSpecForLayout(
             resolveLayoutForGlobalTensor(op.getOperation(), op.getSource()),
-            resTy.getShape(), resTy.getElementType()),
+            physicalShape, resTy.getElementType()),
         (getConvLayoutFromViewType(resTy)
              ? getConvLayoutFromViewType(resTy)
              : resolveConvLayoutForGlobalTensor(op.getSource()))

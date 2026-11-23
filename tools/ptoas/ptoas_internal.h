@@ -173,7 +173,7 @@ bool rewriteAddPtrTraceMarkers(std::string &cpp, bool showTrace);
 void rewriteTileGetSetValueMarkers(std::string &cpp);
 void rewriteAsyncEventMarkers(std::string &cpp);
 void rewritePtrScalarMarkers(std::string &cpp);
-void rewriteScalarGMStoreFlushMarkers(std::string &cpp);
+void rewriteScalarGMStoreFlushMarkers(std::string &cpp, llvm::StringRef arch);
 void rewriteEventIdArrayMarkers(std::string &cpp);
 void rewriteGlobalTensorMetadataMarkers(std::string &cpp);
 void rewriteMalformedVerbatimSemicolons(std::string &cpp);

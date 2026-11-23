@@ -8,6 +8,42 @@
 
 // Included by PTO.cpp as part of the PTO IR implementation translation unit.
 
+// Structural A1 exception only. All generic size/config/valid-shape checks
+// still run; the target verifier proves dynamic lane/source bounds and the
+// actual one-row byte footprint before native lowering.
+static bool isA1CachedRowGatherSubview(SubViewOp op, TileBufType parent,
+                                       const SubViewInfo &info) {
+  auto arch = getVerifierArchName(op.getOperation());
+  if (!((arch && arch->equals_insensitive("a1")) ||
+        (!arch && getPTOParserTargetArch(op.getContext()) == PTOParserTargetArch::A1))) return false;
+  auto result = dyn_cast<TileBufType>(op.getResult().getType());
+  const auto space = dyn_cast_or_null<AddressSpaceAttr>(parent.getMemorySpace());
+  const auto shape = parent.getShape(), valid = parent.getValidShape();
+  if (!result || !space || space.getAddressSpace() != AddressSpace::MAT ||
+      !parent.getElementType().isInteger(8) || shape.size() != 2 || shape[0] != 16 ||
+      (shape[1] != 768 && shape[1] != 2048) || valid.size() != 2 || valid[0] != 16 || valid[1] != shape[1] ||
+      parent.getBLayoutValueI32() != static_cast<int32_t>(BLayout::ColMajor) ||
+      parent.getSLayoutValueI32() != static_cast<int32_t>(SLayout::RowMajor) ||
+      parent.getSFractalSizeI32() != 512 || parent.getCompactModeI32() != 0 ||
+      info.sizeR != 16 || info.sizeC != shape[1] || !info.offCConst || info.offC != 0 ||
+      (info.offRConst && (info.offR < 0 || info.offR >= 16)) || !op.getResult().hasOneUse()) return false;
+  const auto resultValid = result.getValidShape();
+  int64_t rows = 0, cols = 0;
+  if (resultValid.size() != 2 || resultValid[0] != 1 || resultValid[1] != shape[1] ||
+      !op.getValidRow() || !op.getValidCol() || !getConstIndex(op.getValidRow(), rows) || rows != 1 ||
+      !getConstIndex(op.getValidCol(), cols) || cols != shape[1]) return false;
+  auto load = dyn_cast<TLoadOp>(*op.getResult().getUsers().begin());
+  auto partition = load ? load.getSrc().getDefiningOp<PartitionViewOp>() : PartitionViewOp{};
+  if (!load || load.getDst() != op.getResult() || !partition || partition.getSizes().size() != 2 ||
+      !getConstIndex(partition.getSizes()[0], rows) || rows != 1 ||
+      !getConstIndex(partition.getSizes()[1], cols) || cols != shape[1]) return false;
+  auto view = partition.getSource().getDefiningOp<MakeTensorViewOp>();
+  auto type = view ? dyn_cast<TensorViewType>(view.getResult().getType()) : TensorViewType{};
+  return type && type.getElementType().isInteger(8) &&
+         (!view.getLayoutAttr() || view.getLayoutAttr().getLayout() == Layout::ND) &&
+         (!type.getLayoutAttr() || type.getLayoutAttr().getLayout() == Layout::ND);
+}
+
 static LogicalResult verifySubViewBoxed(SubViewOp op, TileBufType srcTy,
                                         const SubViewInfo &info) {
   auto cfg = srcTy.getConfigAttr();
@@ -32,6 +68,8 @@ static LogicalResult verifySubViewBoxed(SubViewOp op, TileBufType srcTy,
   if (info.sizeR % innerRows != 0 || info.sizeC % innerCols != 0) {
     return op.emitOpError("boxed layout subview sizes must be multiples of inner shape");
   }
+
+  if (isA1CachedRowGatherSubview(op, srcTy, info)) return success();
 
   if (info.offRConst) {
     if (info.offR % innerRows != 0) {
@@ -221,6 +259,15 @@ void TMovOp::getEffects(SmallVectorImpl<SideEffects::EffectInstance<MemoryEffect
     PTO_ADD_READ(effects, rhsOperand);                                              \
     PTO_ADD_WRITE(effects, dstOperand);                                             \
   }
+
+void mlir::pto::TDequantChannelOp::getEffects(
+    SmallVectorImpl<SideEffects::EffectInstance<MemoryEffects::Effect>> &effects) {
+  PTO_ADD_READ(effects, getSrcMutable());
+  PTO_ADD_READ(effects, getScaleMutable());
+  auto tmp = getTmpMutable();
+  if (!tmp.empty()) PTO_ADD_WRITE(effects, tmp[0]);
+  PTO_ADD_WRITE(effects, getDstMutable());
+}
 
 #define PTO_DEFINE_TERNARY_EFFECTS(OpClass, op0, op1, op2, dstOperand)               \
   void OpClass::getEffects(                                                         \

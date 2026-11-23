@@ -58,6 +58,27 @@ LogicalResult matchAndRewrite(pto::TQuantOp op, OpAdaptor adaptor,
 }
 };
 
+struct PTODequantChannelToEmitC : public OpConversionPattern<pto::TDequantChannelOp> {
+  using OpConversionPattern<pto::TDequantChannelOp>::OpConversionPattern;
+  LogicalResult matchAndRewrite(pto::TDequantChannelOp op, OpAdaptor adaptor,
+                                ConversionPatternRewriter &rewriter) const override {
+    const auto source = cast<TileBufType>(op.getSrc().getType());
+    const auto sourceSpace = dyn_cast_or_null<AddressSpaceAttr>(source.getMemorySpace());
+    if (sourceSpace && sourceSpace.getAddressSpace() == AddressSpace::ACC) {
+      rewriter.create<emitc::CallOpaqueOp>(op.getLoc(), TypeRange{}, "TMOV_FP", ArrayAttr{}, ArrayAttr{},
+          ValueRange{adaptor.getDst(), adaptor.getSrc(), adaptor.getScale()});
+      rewriter.eraseOp(op);
+      return success();
+    }
+    if (!adaptor.getTmp())
+      return rewriter.notifyMatchFailure(op, "requires planned Acc scratch");
+    rewriter.create<emitc::CallOpaqueOp>(op.getLoc(), TypeRange{}, "TMOV_FP", ArrayAttr{}, ArrayAttr{},
+        ValueRange{adaptor.getDst(), adaptor.getSrc(), adaptor.getScale(), adaptor.getTmp()});
+    rewriter.eraseOp(op);
+    return success();
+  }
+};
+
 struct PTOQuantMxToEmitC : public OpConversionPattern<pto::TQuantMxOp> {
 using OpConversionPattern<pto::TQuantMxOp>::OpConversionPattern;
 
@@ -215,7 +236,7 @@ void populateTensorTQuantPatterns(RewritePatternSet &patterns,
                         PTOArch targetArch) {
   patterns.add<PTOQuantToEmitC,
                PTOQuantMxToEmitC>(typeConverter, ctx);
-  patterns.add<PTODequantToEmitC>(typeConverter, ctx);
+  patterns.add<PTODequantToEmitC, PTODequantChannelToEmitC>(typeConverter, ctx);
   patterns.add<PTOSetQuantScalarToEmitC, PTOSetQuantVectorToEmitC>(typeConverter, ctx, targetArch);
 }
 

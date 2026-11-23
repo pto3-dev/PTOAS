@@ -32,7 +32,8 @@ struct PTOLoadToEmitC : public OpConversionPattern<pto::PTOLoadOp> {
       return failure();
 
     auto call = rewriter.create<emitc::CallOpaqueOp>(
-        op.getLoc(), TypeRange{dstTy}, "PTOAS__PTR_LOAD",
+        op.getLoc(), TypeRange{dstTy},
+        isTargetArchA1(op) ? "pto::A1LoadScalar" : "PTOAS__PTR_LOAD",
         ArrayAttr{}, ArrayAttr{}, ValueRange{ptr, offset});
 
     rewriter.replaceOp(op, call.getResults());

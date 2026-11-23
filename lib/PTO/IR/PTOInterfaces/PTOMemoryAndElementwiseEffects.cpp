@@ -155,7 +155,13 @@ void TInsertOp::getEffects(
   addEffect(effects, &getDstMutable(), MemoryEffects::Write::get());
 }
 
-PTO_DEFINE_UNARY_EFFECTS(TFillPadOp, getSrcMutable(), getDstMutable())
+// The A1 Mat path reads its compiler-owned, once-initialized zero page.
+void TFillPadOp::getEffects(
+    SmallVectorImpl<SideEffects::EffectInstance<MemoryEffects::Effect>> &effects) {
+  PTO_ADD_READ(effects, getSrcMutable());
+  PTO_ADD_WRITE(effects, getDstMutable());
+  addOptionalEffects(effects, getTmpMutable(), /*read=*/true, /*write=*/false);
+}
 
 void TGatherOp::getEffects(
     SmallVectorImpl<SideEffects::EffectInstance<MemoryEffects::Effect>> &effects) {

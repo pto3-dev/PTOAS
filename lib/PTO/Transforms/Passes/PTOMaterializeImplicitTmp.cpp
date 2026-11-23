@@ -12,10 +12,18 @@
 #include "PTO/Transforms/Passes.h"
 
 #include "PTO/IR/PTO.h"
+#include "PTO/Support/A1Target.h"
+#include "mlir/Dialect/Arith/IR/Arith.h"
+#include "mlir/Dialect/Utils/StaticValueUtils.h"
+#include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
+#include <algorithm>
+#include <tuple>
 #include "PTO/IR/PTODialect.h"
 #include "PTO/IR/PTOTypeUtils.h"
 #include "mlir/Dialect/Func/IR/FuncOps.h"
 #include "mlir/IR/Builders.h"
+#include "mlir/Interfaces/CallInterfaces.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/Pass/Pass.h"
 #include "llvm/ADT/TypeSwitch.h"
@@ -429,6 +437,31 @@ static LogicalResult replaceTColSumWithTmp(pto::TColSumOp op,
 
   rebuildWithOperands(op.getOperation(), {op.getSrc(), *tmp, op.getDst()},
                       ArrayRef<int32_t>{1, 1, 1});
+  return success();
+}
+
+static LogicalResult materializeChannelAccumulator(pto::TDequantChannelOp op,
+                                                   bool requireExplicitTmp, MLIRContext *ctx) {
+  auto source = cast<pto::TileBufType>(op.getSrc().getType());
+  // Direct Acc writeback consumes the original accumulator, without scratch.
+  const auto sourceSpace = dyn_cast_or_null<pto::AddressSpaceAttr>(source.getMemorySpace());
+  if (sourceSpace && sourceSpace.getAddressSpace() == pto::AddressSpace::ACC)
+    return success();
+  if (op.getTmp()) return success();
+  if (requireExplicitTmp)
+    return op.emitOpError("requires explicit Acc scratch when PlanMemory is skipped");
+  OpBuilder builder(op);
+  auto config = pto::TileBufConfigAttr::get(ctx,
+      pto::BLayoutAttr::get(ctx, pto::BLayout::ColMajor),
+      pto::SLayoutAttr::get(ctx, pto::SLayout::RowMajor), builder.getI32IntegerAttr(1024),
+      pto::PadValueAttr::get(ctx, pto::PadValue::Null),
+      pto::CompactModeAttr::get(ctx, pto::CompactMode::Null));
+  auto type = pto::TileBufType::get(ctx, source.getShape(), source.getElementType(),
+      pto::AddressSpaceAttr::get(ctx, pto::AddressSpace::ACC), source.getValidShape(), config);
+  auto scratch = createAllocTmp(builder, op.getLoc(), type);
+  if (failed(scratch)) return failure();
+  rebuildWithOperands(op.getOperation(), {op.getSrc(), op.getScale(), *scratch, op.getDst()},
+                      ArrayRef<int32_t>{1, 1, 1, 1});
   return success();
 }
 
@@ -849,6 +882,163 @@ static LogicalResult materializeTTransTmpOp(pto::TTransOp typedOp,
       isA5 ? false : requireExplicitTmp, "ttrans");
 }
 
+
+// Private A1 Mat tail workspace. Missing scratch is the sole level3 exception
+// to the ordinary explicit-tmp rule. Reserve one globally disjoint zero page, not a
+// guessed fixed address or a buffer selected by liveness reuse.
+static bool isA1MatTailForTmp(pto::TFillPadOp op) {
+  if (pto::getTargetArch(op.getOperation()) != pto::PTOArch::A1) return false;
+  auto src = dyn_cast<pto::TileBufType>(op.getSrc().getType());
+  auto dst = dyn_cast<pto::TileBufType>(op.getDst().getType());
+  const auto storage = [](pto::TileBufType type) {
+    auto space = type ? dyn_cast_or_null<pto::AddressSpaceAttr>(type.getMemorySpace())
+                      : pto::AddressSpaceAttr{};
+    return space && space.getAddressSpace() == pto::AddressSpace::MAT &&
+        type.getElementType().isF16() && type.getShape().size() == 2 &&
+        type.getShape()[0] == 128 && type.getShape()[1] == 128 &&
+        type.getBLayoutValueI32() == static_cast<int32_t>(pto::BLayout::ColMajor) &&
+        type.getSLayoutValueI32() == static_cast<int32_t>(pto::SLayout::RowMajor) &&
+        type.getSFractalSizeI32() == 512 && type.getCompactModeI32() == 0;
+  };
+  return storage(src) && storage(dst) && src.getValidShape().size() == 2 &&
+      ShapedType::isDynamic(src.getValidShape()[0]) && ShapedType::isDynamic(src.getValidShape()[1]) &&
+      src.getPadValueI32() == static_cast<int32_t>(pto::PadValue::Null) &&
+      dst.getPadValueI32() == static_cast<int32_t>(pto::PadValue::Zero);
+}
+
+static Value createA1MatTailZero(func::FuncOp func, pto::TileBufType type,
+                                 std::optional<uint64_t> address) {
+  OpBuilder builder(func.getContext());
+  builder.setInsertionPointToStart(&func.getBody().front());
+  Value addr;
+  if (address) addr = builder.create<arith::ConstantIntOp>(func.getLoc(), *address, 64);
+  Value tmp = builder.create<pto::AllocTileOp>(func.getLoc(), type, addr,
+      Value{}, Value{}, pto::ConvTileConfigAttr()).getResult();
+  Value zero = builder.create<arith::ConstantOp>(func.getLoc(),
+      builder.getFloatAttr(Float16Type::get(func.getContext()), 0.0));
+  OperationState init(func.getLoc(), pto::TExpandsOp::getOperationName());
+  init.addOperands({zero, tmp});
+  builder.create(init);
+  return tmp;
+}
+
+static LogicalResult materializeA1MatTailTemps(func::FuncOp func, bool level3) {
+  SmallVector<pto::TFillPadOp> fills;
+  func.walk([&](pto::TFillPadOp op) { if (isA1MatTailForTmp(op)) fills.push_back(op); });
+  if (fills.empty()) return success();
+  // Defensive guard also applies when this pass is used independently of the
+  // initial/final A1 capability checks. No interprocedural UB proof exists.
+  Operation* firstCall = nullptr;
+  func.walk<WalkOrder::PreOrder>([&](Operation* op) -> WalkResult {
+    if (isa<func::FuncOp>(op) && op != func.getOperation()) return WalkResult::skip();
+    if (isa<CallOpInterface>(op)) {
+      firstCall = op;
+      return WalkResult::interrupt();
+    }
+    return WalkResult::advance();
+  });
+  if (firstCall) return firstCall->emitError("A1 Mat zero-tail requires call-free functions; callee UB effects are unproved.");
+  MLIRContext *ctx = func.getContext();
+  auto tmpType = makeVecTmpType(ctx, {1, 2048}, Float16Type::get(ctx), {1, 2048});
+  if (!level3) {
+    // The ordinary PlanMemory pass owns these addresses in level1/2.
+    bool missing = false;
+    for (auto fill : fills) if (!fill.getTmp()) missing = true;
+    if (!missing) return success();
+    Value tmp = createA1MatTailZero(func, tmpType, std::nullopt);
+    for (auto fill : fills) {
+      if (fill.getTmp()) continue;
+      rebuildWithOperands(fill.getOperation(), {fill.getSrc(), fill.getDst(), tmp}, std::nullopt);
+    }
+    return success();
+  }
+
+  constexpr uint64_t bytes = 4096;
+  constexpr uint64_t alignment = 32;
+  const uint64_t capacity = pto::getA1MemorySpec(pto::AddressSpace::VEC).capacityBytes;
+  struct Span { uint64_t begin; uint64_t end; Value owner; };
+  SmallVector<Span> spans;
+  llvm::DenseSet<Value> explicitScratch;
+  uint64_t highEnd = 0;
+  bool unknown = false;
+  for (auto argument : func.getArguments()) {
+    auto type = dyn_cast<pto::TileBufType>(argument.getType());
+    auto space = type ? dyn_cast_or_null<pto::AddressSpaceAttr>(type.getMemorySpace())
+                      : pto::AddressSpaceAttr{};
+    if (space && space.getAddressSpace() == pto::AddressSpace::VEC) unknown = true;
+  }
+  for (auto fill : fills) {
+    if (!fill.getTmp()) continue;
+    auto alloc = fill.getTmp().getDefiningOp<pto::AllocTileOp>();
+    if (!alloc)
+      return fill.emitOpError("A1 Mat zero-tail tmp requires a dedicated direct UB allocation");
+    explicitScratch.insert(fill.getTmp());
+  }
+  // One physical-footprint scan per function; aliases and mutually exclusive
+  // allocations are all occupied. Unknown dynamic addresses fail closed.
+  func.walk([&](pto::AllocTileOp alloc) {
+    auto type = dyn_cast<pto::TileBufType>(alloc.getResult().getType());
+    auto space = type ? dyn_cast_or_null<pto::AddressSpaceAttr>(type.getMemorySpace())
+                      : pto::AddressSpaceAttr{};
+    if (!space || space.getAddressSpace() != pto::AddressSpace::VEC) return;
+    const auto address = alloc.getAddr() ? mlir::getConstantIntValue(alloc.getAddr()) : std::nullopt;
+    uint64_t size = pto::getPTOStorageElemByteSize(type.getElementType());
+    if (!address || *address < 0 || size == 0 || type.getShape().empty() ||
+        type.getCompactModeI32() != 0) { unknown = true; return; }
+    for (int64_t dimension : type.getShape()) {
+      if (dimension <= 0 || size > capacity / static_cast<uint64_t>(dimension)) {
+        unknown = true; return;
+      }
+      size *= static_cast<uint64_t>(dimension);
+    }
+    // Conservatively occupy complete address-alignment blocks, even for a
+    // packed scalar descriptor. Product and rounding are bounded by capacity.
+    size = ((size + alignment - 1) / alignment) * alignment;
+    const uint64_t start = static_cast<uint64_t>(*address);
+    if (size > capacity || start > capacity - size) { unknown = true; return; }
+    spans.push_back({start, start + size, alloc.getResult()});
+    highEnd = std::max(highEnd, start + size);
+  });
+  func.walk([&](pto::ReserveBufferOp reserve) {
+    if (reserve.getLocation().getAddressSpace() != pto::AddressSpace::VEC) return;
+    auto base = reserve.getBaseAttr();
+    const int64_t size = reserve.getSize();
+    if (!base || base.getInt() < 0 || size <= 0 || reserve.getAutoAlloc() ||
+        static_cast<uint64_t>(size) > capacity ||
+        static_cast<uint64_t>(base.getInt()) > capacity - static_cast<uint64_t>(size)) {
+      unknown = true; return;
+    }
+    const uint64_t start = static_cast<uint64_t>(base.getInt());
+    spans.push_back({start, start + static_cast<uint64_t>(size), Value{}});
+    highEnd = std::max(highEnd, start + static_cast<uint64_t>(size));
+  });
+  if (unknown)
+    return func.emitOpError("A1 Mat zero-tail cannot prove every preplanned UB footprint");
+  llvm::sort(spans, [](const Span& a, const Span& b) {
+    return std::tie(a.begin, a.end) < std::tie(b.begin, b.end);
+  });
+  uint64_t prefixEnd = 0;
+  for (size_t i = 0; i < spans.size(); ++i) {
+    const auto& span = spans[i];
+    if (explicitScratch.contains(span.owner) &&
+        (prefixEnd > span.begin || (i + 1 < spans.size() && spans[i + 1].begin < span.end)))
+      return func.emitOpError("A1 Mat zero-tail tmp must be globally disjoint from other UB storage");
+    prefixEnd = std::max(prefixEnd, span.end);
+  }
+  uint64_t cursor = ((highEnd + alignment - 1) / alignment) * alignment;
+  bool missing = false;
+  for (auto fill : fills) if (!fill.getTmp()) missing = true;
+  if (cursor > capacity || (missing && bytes > capacity - cursor))
+    return func.emitOpError("A1 Mat zero-tail has no globally disjoint 4096-byte UB tail slot");
+  if (!missing) return success();
+  Value tmp = createA1MatTailZero(func, tmpType, cursor);
+  for (auto fill : fills) {
+    if (fill.getTmp()) continue;
+    rebuildWithOperands(fill.getOperation(), {fill.getSrc(), fill.getDst(), tmp}, std::nullopt);
+  }
+  return success();
+}
+
 static LogicalResult materializeFixedMandatoryTmp(Operation *op,
                                                   bool requireExplicitTmp,
                                                   MLIRContext *ctx) {
@@ -893,7 +1083,8 @@ static LogicalResult materializeFixedMandatoryTmp(Operation *op,
 }
 
 static bool tcvtNeedsTmp(pto::TCvtOp op) {
-  if (pto::getTargetArch(op.getOperation()) == pto::PTOArch::A5 ||
+  const auto arch = pto::getTargetArch(op.getOperation());
+  if (arch == pto::PTOArch::A1 || arch == pto::PTOArch::A5 ||
       op.getSatMode() != pto::SaturationMode::OFF) {
     return false;
   }
@@ -1139,7 +1330,7 @@ struct PTOMaterializeImplicitTmpPass
     MLIRContext *ctx = func.getContext();
     SmallVector<Operation *> optionalTmpOps;
     func.walk([&optionalTmpOps](Operation *op) {
-      if (isa<pto::TColSumOp, pto::TQuantOp, pto::TPowOp,
+      if (isa<pto::TColSumOp, pto::TQuantOp, pto::TDequantChannelOp, pto::TPowOp,
               pto::TPowSOp, pto::TSort32Op, pto::TXorOp,
               pto::TXorSOp, pto::TCvtOp, pto::TMrgSortOp, pto::TGatherOp>(op)) {
         optionalTmpOps.push_back(op);
@@ -1151,6 +1342,9 @@ struct PTOMaterializeImplicitTmpPass
           llvm::TypeSwitch<Operation *, LogicalResult>(op)
               .Case<pto::TColSumOp>([this, ctx](auto typedOp) {
                 return replaceTColSumWithTmp(typedOp, requireExplicitTmp, ctx);
+              })
+              .Case<pto::TDequantChannelOp>([this, ctx](auto typedOp) {
+                return materializeChannelAccumulator(typedOp, requireExplicitTmp, ctx);
               })
               .Case<pto::TQuantOp>([this, ctx](auto typedOp) {
                 return replaceTQuantWithTmp(typedOp, requireExplicitTmp, ctx);
@@ -1221,6 +1415,7 @@ struct PTOMaterializeImplicitTmpPass
   LogicalResult materializeMandatoryTmpOps() {
     func::FuncOp func = getOperation();
     MLIRContext *ctx = func.getContext();
+    if (failed(materializeA1MatTailTemps(func, requireExplicitTmp))) return failure();
     SmallVector<Operation *> mandatoryTmpOps;
     func.walk([&mandatoryTmpOps](Operation *op) {
       if (isa<pto::TPReluOp, pto::TRemOp, pto::TRemSOp, pto::TSelOp,

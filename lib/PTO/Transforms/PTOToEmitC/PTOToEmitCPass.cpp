@@ -10,6 +10,8 @@
 //===----------------------------------------------------------------------===//
 
 #include "PTOToEmitCPatterns.h"
+#include "PTO/Support/A1Target.h"
+#include "mlir/Interfaces/CallInterfaces.h"
 
 #include "mlir/Target/Cpp/CppEmitter.h"
 
@@ -625,6 +627,9 @@ struct EmitPTOManualPass
       return signalPassFailure();
     }
 
+    if (failed(markA1CompletionCandidates(mop)))
+      return signalPassFailure();
+
     emitPreambleHelpers(mop, ctx);
 
     if (failed(preLowerSCF(mop, ctx)))
@@ -633,6 +638,7 @@ struct EmitPTOManualPass
     PTOToEmitCTypeConverter typeConverter(ctx, targetArch);
     if (failed(convertStructuralTypes(mop, ctx, typeConverter)))
       return signalPassFailure();
+    markA1CompletionReturns(mop);
     if (failed(runMainConversion(mop, ctx, typeConverter)))
       return signalPassFailure();
     if (failed(cleanupConversionCasts(mop, typeConverter))) {
@@ -642,6 +648,60 @@ struct EmitPTOManualPass
     fixLoopInductionVariables(mop);
     eraseDeadTileVariables(mop);
     eraseDeadConstants(mop);
+  }
+
+
+  LogicalResult markA1CompletionCandidates(ModuleOp mop) const {
+    // Input/private attributes are never authority for completion elision.
+    mop.walk([](Operation *op) {
+      op->removeAttr("_ptoas.a1_completion_candidate");
+      op->removeAttr("_ptoas.a1_full_cache_return");
+      op->removeAttr("_ptoas.a1_full_cache_emitted");
+    });
+    if (targetArch != PTOArch::A1)
+      return success();
+    // Run while the original structured bounds/provenance are still present.
+    if (failed(pto::validateA1Capabilities(mop)))
+      return failure();
+    for (auto func : mop.getOps<func::FuncOp>()) {
+      if (func.isExternal() || func.isPrivate() ||
+          func.getFunctionType().getNumResults() != 0 ||
+          !func->hasAttr("pto.kernel_kind"))
+        continue;
+      bool scalarStore = false;
+      bool closed = true;
+      func.walk([&](Operation *op) {
+        if (op == func.getOperation())
+          return;
+        const auto ns = op->getName().getDialectNamespace();
+        if (isa<CallOpInterface>(op) ||
+            (ns != "pto" && ns != "arith" && ns != "math" &&
+             ns != "scf" && ns != "cf" && ns != "func" &&
+             op->getName().getStringRef() != "builtin.unrealized_conversion_cast"))
+          closed = false;
+        if (isa<func::FuncOp>(op))
+          closed = false;
+        scalarStore |= isa<PTOStoreOp>(op);
+      });
+      if (closed && scalarStore)
+        func->setAttr("_ptoas.a1_completion_candidate",
+                      UnitAttr::get(mop.getContext()));
+    }
+    return success();
+  }
+
+  static void markA1CompletionReturns(ModuleOp mop) {
+    // SCF lowering has finished. Mark actual void function exits only.
+    // convertStructuralTypes does not convert func.func. Do not depend on
+    // the candidate function attribute surviving the subsequent conversion:
+    // ReturnToEmitC consumes this return tag and creates a fresh call tag.
+    mop.walk([](func::ReturnOp ret) {
+      auto func = dyn_cast<func::FuncOp>(ret->getParentOp());
+      if (func && func->hasAttr("_ptoas.a1_completion_candidate") &&
+          ret.getNumOperands() == 0 && ret->getParentRegion() == &func.getBody())
+        ret->setAttr("_ptoas.a1_full_cache_return",
+                     UnitAttr::get(ret.getContext()));
+    });
   }
 
   LogicalResult validateAndAnnotate(ModuleOp mop) const
@@ -685,7 +745,7 @@ struct EmitPTOManualPass
       builder.setInsertionPointToStart(mop.getBody());
       emitPreambleIncludesAndStructs(mop, builder, flags);
       emitPreambleRuntimeHelpers(mop, builder, flags);
-      emitPreambleTailHelpers(mop, builder, flags);
+      emitPreambleTailHelpers(mop, builder, flags, targetArch);
   }
 
   // Which runtime helper snippets the module needs, decided by walking ops.
@@ -853,7 +913,7 @@ static AICORE inline void PTOAS__TRANDOM(
   // Emit the always-present auto-sync tail helper plus the optional
   // bitcast helper.
   static void emitPreambleTailHelpers(ModuleOp mop, OpBuilder &builder,
-                                      const HelperFlags &flags) {
+                                      const HelperFlags &flags, PTOArch arch) {
     Location loc = mop->getLoc();
     builder.create<emitc::VerbatimOp>(
         loc, builder.getStringAttr(R"cpp(
@@ -881,6 +941,18 @@ static AICORE inline void PTOAS__DCCI_SINGLE_CACHE_LINE(Ptr ptr) {
   dcci((__gm__ void*)ptr, cache_line_t::SINGLE_CACHE_LINE);
 }
 )cpp"));
+
+    if (arch == PTOArch::A1) {
+      builder.create<emitc::VerbatimOp>(
+          loc, builder.getStringAttr(R"cpp(
+// Compiler-owned return epilogue, not a model/runtime capability flag.
+static AICORE __attribute__((always_inline)) inline void
+PTOAS__A1_COMPLETE_CACHE() {
+  pipe_barrier(PIPE_ALL);
+  dcci((__gm__ void*)0, cache_line_t::ENTIRE_DATA_CACHE);
+}
+)cpp"));
+    }
     if (flags.bitcast) {
       builder.create<emitc::VerbatimOp>(
           loc, builder.getStringAttr(R"cpp(

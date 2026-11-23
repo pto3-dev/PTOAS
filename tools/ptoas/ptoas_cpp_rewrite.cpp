@@ -617,13 +617,17 @@ static int countBraceDelta(llvm::StringRef line) {
   return delta;
 }
 
-static void appendScalarGMFlush(std::string &out, llvm::StringRef indent) {
+static void appendScalarGMFlush(std::string &out, llvm::StringRef indent,
+                                llvm::StringRef arch) {
   out.append(indent.str());
   out.append("pipe_barrier(PIPE_ALL);\n");
   out.append(indent.str());
   out.append("dcci((__gm__ void*)0, cache_line_t::ENTIRE_DATA_CACHE);\n");
-  out.append(indent.str());
-  out.append("dsb((mem_dsb_t)0);\n");
+  // The CANN m200 cache-clean API uses DCCI without the unavailable DSB.
+  if (arch != "a1") {
+    out.append(indent.str());
+    out.append("dsb((mem_dsb_t)0);\n");
+  }
 }
 
 static bool stripScalarGMFlushMarkersFromLine(std::string &line) {
@@ -738,8 +742,19 @@ static size_t findScalarGMFlushFallbackIndex(
 }
 
 static bool shouldInsertScalarGMFlush(llvm::ArrayRef<std::string> lines,
-                                       size_t index, size_t fallbackIndex) {
+                                       size_t index, size_t fallbackIndex, llvm::StringRef arch) {
   llvm::StringRef trimmed = llvm::StringRef(lines[index]).trim();
+  // This is duplicate-insertion avoidance, never the certificate issuer.
+  // The IR producer emitted a real side-effecting completion call here.
+  if (arch == "a1" && (trimmed.starts_with("return") ||
+                       trimmed.starts_with("ptoas_auto_sync_tail("))) {
+    for (size_t i = index; i > 0; --i) {
+      llvm::StringRef prev = llvm::StringRef(lines[i - 1]).trim();
+      if (prev.empty()) continue;
+      if (prev == "PTOAS__A1_COMPLETE_CACHE();") return false;
+      break;
+    }
+  }
   bool insertHere = false;
   if (trimmed.starts_with("return")) {
     insertHere = !previousSignificantLineIsTailFlushPoint(lines, index);
@@ -755,7 +770,8 @@ static bool shouldInsertScalarGMFlush(llvm::ArrayRef<std::string> lines,
 }
 
 static std::string rewriteScalarGMStoreFlushMarkersInFunction(
-    llvm::ArrayRef<std::string> functionLines, bool hasTrailingNewline) {
+    llvm::ArrayRef<std::string> functionLines, bool hasTrailingNewline,
+    llvm::StringRef arch) {
   bool needsScalarGMFlush = false;
   llvm::SmallVector<std::string, kFunctionLineInlineCapacity> lines =
       stripScalarGMFlushMarkers(functionLines, needsScalarGMFlush);
@@ -771,8 +787,8 @@ static std::string rewriteScalarGMStoreFlushMarkersInFunction(
 
   for (size_t i = 0; i < lines.size(); ++i) {
     llvm::StringRef lineRef(lines[i]);
-    if (shouldInsertScalarGMFlush(lines, i, fallbackIndex)) {
-      appendScalarGMFlush(out, getLineIndent(lineRef));
+    if (shouldInsertScalarGMFlush(lines, i, fallbackIndex, arch)) {
+      appendScalarGMFlush(out, getLineIndent(lineRef), arch);
       inserted = true;
     }
     out.append(lines[i]);
@@ -782,12 +798,12 @@ static std::string rewriteScalarGMStoreFlushMarkersInFunction(
   }
 
   if (!inserted) {
-    appendScalarGMFlush(out, "  ");
+    appendScalarGMFlush(out, "  ", arch);
   }
   return out;
 }
 
-void rewriteScalarGMStoreFlushMarkers(std::string &cpp) {
+void rewriteScalarGMStoreFlushMarkers(std::string &cpp, llvm::StringRef arch) {
   std::string out;
   out.reserve(cpp.size() + kRewriteOutputReserveExtra);
 
@@ -798,9 +814,9 @@ void rewriteScalarGMStoreFlushMarkers(std::string &cpp) {
 
   auto flushFunction = [&out, &functionLines, &inFunction,
                         &sawFunctionBrace,
-                        &braceDepth](bool hasTrailingNewline) {
+                        &braceDepth, arch](bool hasTrailingNewline) {
     out.append(rewriteScalarGMStoreFlushMarkersInFunction(functionLines,
-                                                         hasTrailingNewline));
+                                                         hasTrailingNewline, arch));
     functionLines.clear();
     inFunction = false;
     sawFunctionBrace = false;

@@ -132,12 +132,47 @@ static LogicalResult verifyTFillPadShapeExpansion(Operation *op, Type srcTy,
   return success();
 }
 
+// Shared verifier exception is A1-only. It establishes the exact physical
+// pair; A1TargetValidation proves the setter range and descriptor ownership.
+static bool isA1MatZeroTailFillTypes(Operation* op, pto::TileBufType src, pto::TileBufType dst,
+                                    Value destination = {}) {
+  const auto storage = [](pto::TileBufType type) {
+    const auto space = type ? dyn_cast_or_null<pto::AddressSpaceAttr>(type.getMemorySpace()) : pto::AddressSpaceAttr{};
+    return space && space.getAddressSpace() == pto::AddressSpace::MAT && type.getElementType().isF16() &&
+        type.getShape().size() == 2 && type.getShape()[0] == 128 && type.getShape()[1] == 128 &&
+        type.getBLayoutValueI32() == static_cast<int32_t>(pto::BLayout::ColMajor) &&
+        type.getSLayoutValueI32() == static_cast<int32_t>(pto::SLayout::RowMajor) &&
+        type.getSFractalSizeI32() == 512 && type.getCompactModeI32() == 0;
+  };
+  if (!pto::isTargetArchA1(op) || !storage(src) || !storage(dst)) return false;
+  bool fullDestination = dst.getValidShape() == dst.getShape();
+  if (!fullDestination && destination) {
+    auto alloc = destination.getDefiningOp<pto::AllocTileOp>();
+    const auto valid = dst.getValidShape();
+    fullDestination = alloc && valid.size() == 2;
+    for (unsigned axis = 0; fullDestination && axis < 2; ++axis) {
+      std::optional<int64_t> extent = valid[axis];
+      if (ShapedType::isDynamic(valid[axis])) {
+        Value operand = axis == 0 ? alloc.getValidRow() : alloc.getValidCol();
+        extent = operand ? mlir::getConstantIntValue(operand) : std::nullopt;
+      }
+      fullDestination = extent.value_or(-1) == 128;
+    }
+  }
+  return src.getValidShape().size() == 2 &&
+      ShapedType::isDynamic(src.getValidShape()[0]) && ShapedType::isDynamic(src.getValidShape()[1]) &&
+      src.getPadValueI32() == static_cast<int32_t>(pto::PadValue::Null) &&
+      fullDestination && dst.getPadValueI32() == static_cast<int32_t>(pto::PadValue::Zero);
+}
+
 static LogicalResult verifyTFillPadMatTypes(Operation *op, Type srcTy,
                                             Type dstTy) {
   auto srcTb = mlir::dyn_cast<mlir::pto::TileBufType>(srcTy);
   auto dstTb = mlir::dyn_cast<mlir::pto::TileBufType>(dstTy);
   auto srcSpace = getPTOMemorySpaceEnum(srcTy);
   auto dstSpace = getPTOMemorySpaceEnum(dstTy);
+  if (auto fill = dyn_cast<pto::TFillPadOp>(op))
+    if (isA1MatZeroTailFillTypes(op, srcTb, dstTb, fill.getDst())) return success();
   if (srcTb && dstTb && srcSpace && dstSpace &&
       *srcSpace == mlir::pto::AddressSpace::MAT &&
       *dstSpace == mlir::pto::AddressSpace::MAT && srcTb != dstTb) {
@@ -206,6 +241,30 @@ mlir::LogicalResult mlir::pto::TFillPadOp::verify() {
   if (failed(verifyTFillPadLike(getOperation(), getSrc().getType(),
                                 getDst().getType()))) {
     return failure();
+  }
+
+  if (Value tmp = getTmp()) {
+    auto src = dyn_cast<pto::TileBufType>(getSrc().getType());
+    auto dst = dyn_cast<pto::TileBufType>(getDst().getType());
+    auto type = dyn_cast<pto::TileBufType>(tmp.getType());
+    auto space = type ? dyn_cast_or_null<pto::AddressSpaceAttr>(type.getMemorySpace())
+                      : pto::AddressSpaceAttr{};
+    auto alloc = tmp.getDefiningOp<pto::AllocTileOp>();
+    bool full = type && type.getValidShape().size() == 2;
+    for (unsigned axis = 0; full && axis < 2; ++axis) {
+      int64_t extent = type.getValidShape()[axis];
+      if (ShapedType::isDynamic(extent)) {
+        Value value = alloc ? (axis == 0 ? alloc.getValidRow() : alloc.getValidCol()) : Value{};
+        extent = value ? mlir::getConstantIntValue(value).value_or(-1) : -1;
+      }
+      full = extent == (axis == 0 ? 1 : 2048);
+    }
+    if (!isA1MatZeroTailFillTypes(getOperation(), src, dst, getDst()) || !space ||
+        space.getAddressSpace() != pto::AddressSpace::VEC || !type.getElementType().isF16() ||
+        type.getShape().size() != 2 || type.getShape()[0] != 1 || type.getShape()[1] != 2048 ||
+        !full || type.getBLayoutValueI32() != 0 || type.getSLayoutValueI32() != 0 ||
+        type.getSFractalSizeI32() != 512 || type.getCompactModeI32() != 0 || type.getPadValueI32() != 0)
+      return emitOpError("A1 Mat zero-tail tmp requires full FP16 ND Vec1x2048 storage");
   }
 
   if (auto padValueAttr = getPadValueAttr()) {

@@ -43,10 +43,22 @@ struct PTOMakeTensorViewToEmitC
     } else if (auto attr = resultType.getLayoutAttr()) {
       layout = layoutToEmitCString(attr.getLayout());
     }
+    SmallVector<int64_t> shape(resultType.getShape());
+    SmallVector<Value> runtimeShape(adaptor.getShape());
+    SmallVector<Value> runtimeStrides(adaptor.getStrides());
+    if (shape.size() >= 2 && shape.size() <= 4 && getTargetArch(op.getOperation()) == PTOArch::A1) {
+      // Artificial leading axes are singleton padding, never logical coordinates.
+      // Preserve all original axes and avoid a redundant extent * stride product.
+      const auto padding = 5 - shape.size();
+      Value one = makeViewIndexConstant(rewriter, op.getLoc(), 1);
+      Value leadingStride = runtimeStrides.front();
+      shape.insert(shape.begin(), padding, 1);
+      runtimeShape.insert(runtimeShape.begin(), padding, one);
+      runtimeStrides.insert(runtimeStrides.begin(), padding, leadingStride);
+    }
     auto result = buildRuntimeGlobalTensor(
-        rewriter, op.getLoc(), adaptor.getPtr(),
-        resultType.getElementType(), resultType.getShape(), adaptor.getShape(),
-        adaptor.getStrides(), layout);
+        rewriter, op.getLoc(), adaptor.getPtr(), resultType.getElementType(),
+        shape, runtimeShape, runtimeStrides, layout);
     if (failed(result))
       return rewriter.notifyMatchFailure(
           op, "failed to build runtime GlobalTensor descriptor");

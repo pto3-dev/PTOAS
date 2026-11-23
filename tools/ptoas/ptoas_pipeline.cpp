@@ -14,6 +14,15 @@
 #include "PTO/Support/A1Target.h"
 #include "ptoas_internal.h"
 
+#include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/CommandLine.h"
+#include "llvm/Support/FileSystem.h"
+#include "llvm/Support/JSON.h"
+#include "llvm/Support/SHA256.h"
+#include "llvm/Support/ToolOutputFile.h"
+#include "mlir/IR/SymbolTable.h"
+#include "mlir/Interfaces/SideEffectInterfaces.h"
+
 #include "mlir/Dialect/Arith/Transforms/BufferizableOpInterfaceImpl.h"
 #include "mlir/Dialect/Tensor/Transforms/BufferizableOpInterfaceImpl.h"
 
@@ -21,6 +30,88 @@ using namespace mlir;
 using namespace pto;
 
 namespace {
+// Optional compiler-output channel; no user-supplied IR claim is consumed.
+static llvm::cl::opt<std::string> a1CompletionMetadataPath(
+    "ptoas-a1-completion-metadata",
+    llvm::cl::desc("Write verified A1 generated-return completion metadata"),
+    llvm::cl::init(""));
+
+static bool isCompletionCall(Operation *op, llvm::StringRef name) {
+  auto call = dyn_cast_or_null<emitc::CallOpaqueOp>(op);
+  if (!call) return false;
+  auto callee = call->getAttrOfType<StringAttr>("callee");
+  return callee && callee.getValue() == name;
+}
+
+// Run after final EmitC cleanup, before provenance comments are materialized.
+// This is a structural check on compiler-created operations, not a C++ scan.
+static llvm::json::Object collectA1CompletionEntries(ModuleOp module) {
+  llvm::json::Object entries;
+  for (auto func : module.getOps<emitc::FuncOp>()) {
+    if (func.getFunctionType().getNumResults() != 0) continue;
+    unsigned returns = 0;
+    bool covered = true;
+    func.walk([&](emitc::ReturnOp ret) {
+      ++returns;
+      if (ret.getNumOperands() != 0) { covered = false; return; }
+      Operation *previous = ret->getPrevNode();
+      if (isCompletionCall(previous, "ptoas_auto_sync_tail")) {
+        auto args = previous->getAttrOfType<ArrayAttr>("args");
+        if (!args || args.size() != 1) { covered = false; return; }
+        auto mode = dyn_cast<emitc::OpaqueAttr>(args[0]);
+        if (!mode || (mode.getValue() != "PTOAutoSyncTailMode::kBarrierAll" &&
+                      mode.getValue() != "PTOAutoSyncTailMode::kSetWaitMte3ToSEvent0")) {
+          covered = false;
+          return;
+        }
+        previous = previous->getPrevNode();
+      }
+      if (!isCompletionCall(previous, "PTOAS__A1_COMPLETE_CACHE") ||
+          !previous->hasAttr("_ptoas.a1_full_cache_emitted") ||
+          isMemoryEffectFree(previous) ||
+          previous->getNumOperands() != 0 || previous->getNumResults() != 0)
+        covered = false;
+    });
+    if (returns && covered) {
+      auto name = SymbolTable::getSymbolName(func);
+      entries[name.getValue()] = llvm::json::Object{
+          {"contract", "a1.full-cache-return.v1"},
+          {"return_count", static_cast<int64_t>(returns)},
+          {"all_successful_returns", true},
+          {"all_participating_cores", true},
+          {"drain_all_before_clean_invalidate", true},
+          {"no_gm_after_epilogue", true}};
+    }
+  }
+  return entries;
+}
+
+static LogicalResult writeA1CompletionMetadata(llvm::StringRef cpp,
+                                              llvm::StringRef arch,
+                                              llvm::json::Object entries) {
+  if (a1CompletionMetadataPath.empty()) return success();
+  if (arch != "a1") entries = llvm::json::Object{};
+  auto digest = llvm::SHA256::hash(llvm::ArrayRef<uint8_t>(
+      reinterpret_cast<const uint8_t *>(cpp.data()), cpp.size()));
+  llvm::json::Object metadata{
+      {"schema", 1}, {"target", arch.str()},
+      {"producer", "ptoas.a1-return-by-construction.v1"},
+      {"cpp_sha256", llvm::toHex(digest, /*LowerCase=*/true)},
+      {"entries", std::move(entries)}};
+  std::error_code error;
+  llvm::ToolOutputFile output(a1CompletionMetadataPath, error,
+                               llvm::sys::fs::OF_Text);
+  if (error) {
+    llvm::errs() << "Cannot write completion metadata: " << error.message() << "\n";
+    return failure();
+  }
+  output.os() << llvm::json::Value(std::move(metadata)) << "\n";
+  output.os().flush();
+  if (output.os().has_error()) return failure();
+  output.keep();
+  return success();
+}
+
 /// Materialize the implicit no-inline semantics of `pto.simt_entry` using the
 /// standard Func dialect attribute understood by MLIR's public inliner
 /// extension and by later LLVM lowering.
@@ -1639,11 +1730,11 @@ static LogicalResult runEmitCPreparationPipeline(OwningOpRef<ModuleOp> &module,
 
 // Post-process the emitted C++ text. Markers, provenance comments, and scalar
 // constant hoisting must run in this fixed order.
-static void runCppPostRewrites(std::string &cppOutput) {
+static void runCppPostRewrites(std::string &cppOutput, llvm::StringRef arch) {
   rewriteTileGetSetValueMarkers(cppOutput);
   rewriteAsyncEventMarkers(cppOutput);
   rewritePtrScalarMarkers(cppOutput);
-  rewriteScalarGMStoreFlushMarkers(cppOutput);
+  rewriteScalarGMStoreFlushMarkers(cppOutput, arch);
   rewriteEventIdArrayMarkers(cppOutput);
   rewriteGlobalTensorMetadataMarkers(cppOutput);
   pto::rewriteLastUseMarkersInCpp(cppOutput);
@@ -1680,6 +1771,8 @@ static int runEmitCTextEmission(OwningOpRef<ModuleOp> &module,
     llvm::errs() << "Error: Failed to order emitted functions for C++ emission.\n";
     return 1;
   }
+  auto completionEntries = state.arch == "a1"
+      ? collectA1CompletionEntries(*module) : llvm::json::Object{};
   annotateEmitCProvenanceHints(*module);
 
   // Emit C++ to string, then post-process, then hand the text to the caller.
@@ -1695,7 +1788,11 @@ static int runEmitCTextEmission(OwningOpRef<ModuleOp> &module,
     return 1;
   }
   cppOS.flush();
-  runCppPostRewrites(cppOutput);
+  runCppPostRewrites(cppOutput, state.arch);
+
+  if (failed(writeA1CompletionMetadata(cppOutput, state.arch,
+                                       std::move(completionEntries))))
+    return 1;
 
   result.kind = PTOASCompileResultKind::Text;
   result.textOutput = std::move(cppOutput);

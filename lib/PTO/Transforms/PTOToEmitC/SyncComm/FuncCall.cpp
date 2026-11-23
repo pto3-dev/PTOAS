@@ -10,6 +10,7 @@
 
 #include "../PTOToEmitCEmitters.h"
 #include "SyncCommInternal.h"
+#include "mlir/Interfaces/SideEffectInterfaces.h"
 
 using namespace mlir;
 using namespace mlir::pto;
@@ -24,6 +25,21 @@ struct ReturnToEmitC : public OpConversionPattern<func::ReturnOp> {
 
   LogicalResult matchAndRewrite(func::ReturnOp op, OpAdaptor adaptor,
                                 ConversionPatternRewriter &rewriter) const override {
+    if (op->hasAttr("_ptoas.a1_full_cache_return")) {
+      if (!op->getParentOfType<emitc::FuncOp>())
+        return rewriter.notifyMatchFailure(op, "completion requires emitted parent");
+      rewriter.setInsertionPoint(op);
+      auto completion = rewriter.create<emitc::CallOpaqueOp>(
+          op.getLoc(), TypeRange{}, "PTOAS__A1_COMPLETE_CACHE",
+          ArrayAttr{}, ArrayAttr{}, ValueRange{});
+      if (isMemoryEffectFree(completion.getOperation())) {
+        completion.erase();
+        op.emitError("A1 completion call must remain side-effecting");
+        return failure();
+      }
+      completion->setAttr("_ptoas.a1_full_cache_emitted",
+                          UnitAttr::get(rewriter.getContext()));
+    }
     if (auto emitcFunc = op->getParentOfType<emitc::FuncOp>()) {
       if (auto modeAttr =
               emitcFunc->getAttrOfType<StringAttr>(kAutoSyncTailPendingModeAttr)) {

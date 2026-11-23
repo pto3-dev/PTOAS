@@ -180,6 +180,26 @@ static LogicalResult verifyTMovGenericPreconditions(TMovOp op, bool isA5) {
   return success();
 }
 
+// Verification precedes target valid-shape normalization. Accept the exact
+// generated form with constant full alloc extents, without refining IR here.
+static bool a1MoveHasResolvedFullValid(Value value, pto::TileBufType tile) {
+  const auto shape = tile.getShape();
+  const auto valid = tile.getValidShape();
+  if (shape.size() != 2 || valid.size() != 2) return false;
+  auto alloc = value.getDefiningOp<pto::AllocTileOp>();
+  for (unsigned axis = 0; axis < 2; ++axis) {
+    const Value supplied = alloc ? (axis == 0 ? alloc.getValidRow() : alloc.getValidCol()) : Value{};
+    const auto extent = supplied ? mlir::getConstantIntValue(supplied) : std::nullopt;
+    if (supplied && (!extent || *extent != shape[axis])) return false;
+    if (ShapedType::isDynamic(valid[axis])) {
+      if (!extent || *extent != shape[axis]) return false;
+    } else if (valid[axis] != shape[axis]) {
+      return false;
+    }
+  }
+  return true;
+}
+
 static LogicalResult verifyTMovGenericPairing(TMovOp op, bool isA5) {
   Type srcTy = op.getSrc().getType();
   Type dstTy = op.getDst().getType();
@@ -194,7 +214,28 @@ static LogicalResult verifyTMovGenericPairing(TMovOp op, bool isA5) {
       {pto::AddressSpace::VEC, pto::AddressSpace::VEC},
       {pto::AddressSpace::ACC, pto::AddressSpace::MAT},
       {pto::AddressSpace::ACC, pto::AddressSpace::VEC}};
-  if (isA5)
+  const auto src = dyn_cast<pto::TileBufType>(srcTy);
+  const auto dst = dyn_cast<pto::TileBufType>(dstTy);
+  const bool a1VecMat = pto::isTargetArchA1(op.getOperation()) && src && dst &&
+      src.getElementType().isF16() && dst.getElementType().isF16() &&
+      src.getShape().size() == 2 && src.getShape()[0] == 16 &&
+      src.getShape()[1] >= 16 && src.getShape()[1] <= 128 && src.getShape()[1] % 16 == 0 &&
+      src.getShape() == dst.getShape() && a1MoveHasResolvedFullValid(op.getSrc(), src) &&
+      a1MoveHasResolvedFullValid(op.getDst(), dst) && src.getBLayoutValueI32() == 0 &&
+      src.getSLayoutValueI32() == static_cast<int32_t>(pto::SLayout::NoneBox) &&
+      dst.getBLayoutValueI32() == 0 &&
+      dst.getSLayoutValueI32() == static_cast<int32_t>(pto::SLayout::RowMajor) &&
+      src.getSFractalSizeI32() == 512 && dst.getSFractalSizeI32() == 512;
+  const bool a1Int8VecMat = pto::isTargetArchA1(op.getOperation()) && src && dst &&
+      src.getElementType().isInteger(8) && src.getElementType() == dst.getElementType() &&
+      src.getShape().size() == 2 && src.getShape()[0] == 16 && src.getShape()[1] == 768 &&
+      src.getShape() == dst.getShape() && a1MoveHasResolvedFullValid(op.getSrc(), src) &&
+      a1MoveHasResolvedFullValid(op.getDst(), dst) && src.getBLayoutValueI32() == 0 &&
+      src.getSLayoutValueI32() == static_cast<int32_t>(pto::SLayout::NoneBox) &&
+      dst.getBLayoutValueI32() == static_cast<int32_t>(pto::BLayout::ColMajor) &&
+      dst.getSLayoutValueI32() == static_cast<int32_t>(pto::SLayout::RowMajor) &&
+      src.getSFractalSizeI32() == 512 && dst.getSFractalSizeI32() == 512;
+  if (isA5 || a1VecMat || a1Int8VecMat)
     supported.push_back({pto::AddressSpace::VEC, pto::AddressSpace::MAT});
   bool okPair = llvm::is_contained(supported, AddressPair(*srcSpace, *dstSpace));
   const bool isAccToMat = *srcSpace == pto::AddressSpace::ACC &&
@@ -313,6 +354,12 @@ static LogicalResult verifyTMovGenericFpForm(TMovOp op, bool isA5) {
     if (s == ::mlir::pto::AddressSpace::VEC && d == ::mlir::pto::AddressSpace::VEC) {
         return ::mlir::pto::PIPE::PIPE_V;
     }
+
+    // Coupled A1 UB-to-L1 packing runs on MTE3, matching PyPTO's
+    // memory-transfer route and the copy_ubuf_to_cbuf instruction.
+    if (s == ::mlir::pto::AddressSpace::VEC && d == ::mlir::pto::AddressSpace::MAT &&
+        ::mlir::pto::isTargetArchA1(getOperation()))
+        return ::mlir::pto::PIPE::PIPE_MTE3;
 
     // MAT -> L0A/L0B/Bias moves run on MTE1.
     if ((s == ::mlir::pto::AddressSpace::MAT &&
