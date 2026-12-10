@@ -9,8 +9,8 @@
 // RUN: not ptoas --pto-arch=a1 %s 2>&1 | FileCheck %s
 module attributes {pto.target_arch = "a1"} {
   func.func @bad() {
-    %tile = pto.alloc_tile : !pto.tile_buf<right, 32x16xf16, blayout=row_major, slayout=col_major, fractal=512>
+    %tile = pto.alloc_tile : !pto.tile_buf<right, 256x16xf16, blayout=row_major, slayout=col_major, fractal=512>
     return
   }
 }
-// CHECK: A1 matrix tiles require FP16 ZZ/NZ Mat
+// CHECK: A1 matrix lowering requires full aligned rows, N in [16, 512] and K up to 128 aligned to 16/32.

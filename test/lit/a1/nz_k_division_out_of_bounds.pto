@@ -1,0 +1,39 @@
+// Copyright (c) 2026 Huawei Technologies Co., Ltd.
+// This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+// CANN Open Software License Agreement Version 2.0 (the "License").
+// Please refer to the License for details. You may not use this file except in compliance with the License.
+// THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+// INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+// See LICENSE in the root of the software repository for the full text of the License.
+
+// RUN: not ptoas --pto-arch=a1 %s -o - 2>&1 | FileCheck %s
+
+module attributes {pto.target_arch = "a1"} {
+  func.func @nz_load(%weights: !pto.ptr<i8>, %unknown: index) attributes {pto.entry} {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c2 = arith.constant 2 : index
+    %c3 = arith.constant 3 : index
+    %c64 = arith.constant 64 : index
+    %c192 = arith.constant 192 : index
+    %c256 = arith.constant 320 : index
+    %negative = arith.constant -32 : index
+    %c8 = arith.constant 8 : index
+    %c16 = arith.constant 16 : index
+    %c32 = arith.constant 32 : index
+    %c48 = arith.constant 48 : index
+    %c512 = arith.constant 512 : index
+    %c24576 = arith.constant 24576 : index
+    %c196608 = arith.constant 196608 : index
+    %view = pto.make_tensor_view %weights, shape = [%c2, %c8, %c48, %c16, %c32], strides = [%c196608, %c24576, %c512, %c32, %c1] {layout = #pto.layout<nz>} : !pto.tensor_view<?x?x?x?x?xi8>
+    scf.for %loop = %c64 to %c256 step %c64 {
+    %divided = arith.divsi %loop, %c32 : index
+    %offset = arith.maxsi %divided, %c0 : index
+    %part = pto.partition_view %view, offsets = [%c1, %offset, %c16, %c0, %c0], sizes = [%c1, %c2, %c16, %c16, %c32] : !pto.tensor_view<?x?x?x?x?xi8> -> !pto.partition_tensor_view<1x2x16x16x32xi8>
+    %tile = pto.alloc_tile : !pto.tile_buf<mat, 256x64xi8, blayout=col_major, slayout=row_major, fractal=512>
+    pto.tload ins(%part : !pto.partition_tensor_view<1x2x16x16x32xi8>) outs(%tile : !pto.tile_buf<mat, 256x64xi8, blayout=col_major, slayout=row_major, fractal=512>)
+    }
+    return
+  }
+}
+// CHECK: A1 NZ partition must match its Mat tile and prove every offset in bounds.

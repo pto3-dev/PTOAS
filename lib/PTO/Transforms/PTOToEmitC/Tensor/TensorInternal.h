@@ -67,7 +67,7 @@ void populateTensorTMinMaxPatterns(RewritePatternSet &patterns,
 void populateTensorTMovPatterns(RewritePatternSet &patterns,
                         TypeConverter &typeConverter, MLIRContext *ctx);
 void populateTensorTMulPatterns(RewritePatternSet &patterns,
-                        TypeConverter &typeConverter, MLIRContext *ctx);
+                        TypeConverter &typeConverter, MLIRContext *ctx, PTOArch targetArch);
 void populateTensorTQuantPatterns(RewritePatternSet &patterns,
                         TypeConverter &typeConverter, MLIRContext *ctx,
                         PTOArch targetArch);

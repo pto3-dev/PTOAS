@@ -3554,6 +3554,35 @@ def TAddSOp : PTO_TOp<"tadds", [
   }];
 }
 
+def TMulAccOp : PTO_TOp<"tmul.acc", [
+  PTO_DpsInitOpInterface,
+  OpPipeInterface,
+  DeclareOpInterfaceMethods<MemoryEffectsOpInterface>
+]> {
+  let summary = "Accumulate the FP32 elementwise product lhs * rhs into dst with one rounding.";
+
+  let arguments = (ins
+    PTODpsType:$lhs,
+    PTODpsType:$rhs,
+    PTODpsType:$dst
+  );
+
+  let results = (outs);
+
+  let assemblyFormat = [{
+    `ins` `(` $lhs `,` $rhs `:` qualified(type($lhs)) `,` qualified(type($rhs)) `)`
+    `outs` `(` $dst `:` qualified(type($dst) ) `)`
+    attr-dict
+  }];
+
+  let hasVerifier = 1;
+
+  let extraClassDeclaration = [{
+    ::mlir::pto::PIPE getPipe() { return ::mlir::pto::PIPE::PIPE_V; }
+    ::mlir::MutableOperandRange getDpsInitsMutable() { return getDstMutable(); }
+  }];
+}
+
 def TAxpyOp : PTO_TOp<"taxpy", [
   PTO_DpsInitOpInterface,
   OpPipeInterface,

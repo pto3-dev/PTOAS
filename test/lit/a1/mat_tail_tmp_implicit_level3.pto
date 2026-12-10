@@ -1,0 +1,58 @@
+// Copyright (c) PyPTO Contributors.
+// SPDX-License-Identifier: LicenseRef-CANN-Open-Software-License-Agreement-2.0
+// RUN: ptoas --pto-arch=a1 --pto-level=level3 %s -o - | FileCheck %s
+!parent = !pto.tile_buf<mat, 128x128xf16, valid=128x128, blayout=col_major, slayout=row_major, fractal=512, pad=0>
+!partial = !pto.tile_buf<mat, 128x128xf16, valid=?x?, blayout=col_major, slayout=row_major, fractal=512, pad=0>
+!padded = !pto.tile_buf<mat, 128x128xf16, valid=128x128, blayout=col_major, slayout=row_major, fractal=512, pad=1>
+!qm = !pto.tile_buf<mat, 16x128xf16, blayout=row_major, slayout=row_major, fractal=512>
+!ql = !pto.tile_buf<left, 16x128xf16, blayout=col_major, slayout=row_major, fractal=512>
+!right = !pto.tile_buf<right, 128x128xf16, blayout=row_major, slayout=col_major, fractal=512>
+!acc = !pto.tile_buf<acc, 16x128xf32, blayout=col_major, slayout=row_major, fractal=1024>
+!raw = !pto.tile_buf<vec, 16x128xf32, blayout=col_major, slayout=row_major, fractal=1024>
+!row = !pto.tile_buf<vec, 1x128xf32, blayout=row_major, slayout=none_box, fractal=512>
+module attributes {pto.target_arch = "a1"} {
+  func.func @mat_tail_tmp_implicit_level3(%v: !pto.ptr<f16>, %q: !pto.ptr<f16>, %y: !pto.ptr<f32>) attributes {pto.entry, pto.kernel_kind = #pto.kernel_kind<cube>} {
+    %z = arith.constant 0 : index
+    %one = arith.constant 1 : index
+    %m = arith.constant 16 : index
+    %n = arith.constant 128 : index
+    %rows = arith.constant 63 : index
+    %columns = arith.constant 128 : index
+    %base = arith.constant 0 : i64
+    %dstbase = arith.constant 0 : i64
+    %qbase = arith.constant 65536 : i64
+    %zero = arith.constant 0 : i64
+    %rowbase = arith.constant 8192 : i64
+    %parent = pto.alloc_tile addr = %base : !parent
+    %mutable = pto.alloc_tile addr = %base valid_row = %n valid_col = %n : !partial
+    %padded = pto.alloc_tile addr = %dstbase : !padded
+    %query = pto.alloc_tile addr = %qbase : !qm
+    %left = pto.alloc_tile addr = %zero : !ql
+    %right = pto.alloc_tile addr = %zero : !right
+    %acc = pto.alloc_tile addr = %zero : !acc
+    %raw = pto.alloc_tile addr = %zero : !raw
+    %row = pto.alloc_tile addr = %rowbase : !row
+    %vview = pto.make_tensor_view %v, shape = [%n, %n], strides = [%n, %one] : !pto.tensor_view<?x?xf16>
+    %vpart = pto.partition_view %vview, offsets = [%z, %z], sizes = [%n, %n] : !pto.tensor_view<?x?xf16> -> !pto.partition_tensor_view<128x128xf16>
+    pto.tload ins(%vpart : !pto.partition_tensor_view<128x128xf16>) outs(%parent : !parent)
+    pto.set_validshape %mutable, %rows, %columns : !partial
+    pto.tfillpad ins(%mutable : !partial) outs(%padded : !padded)
+    pto.tmov ins(%padded : !padded) outs(%right : !right)
+    %qview = pto.make_tensor_view %q, shape = [%m, %n], strides = [%n, %one] : !pto.tensor_view<?x?xf16>
+    %qpart = pto.partition_view %qview, offsets = [%z, %z], sizes = [%m, %n] : !pto.tensor_view<?x?xf16> -> !pto.partition_tensor_view<16x128xf16>
+    pto.tload ins(%qpart : !pto.partition_tensor_view<16x128xf16>) outs(%query : !qm)
+    pto.tmov ins(%query : !qm) outs(%left : !ql)
+    pto.tmatmul ins(%left, %right : !ql, !right) outs(%acc : !acc)
+    pto.tmov ins(%acc : !acc) outs(%raw : !raw) {accToVecMode = #pto.acc_to_vec_mode<single_mode_vec0>}
+    pto.textract ins(%raw, %z, %z : !raw, index, index) outs(%row : !row)
+    %yview = pto.make_tensor_view %y, shape = [%one, %n], strides = [%n, %one] : !pto.tensor_view<?x?xf32>
+    %ypart = pto.partition_view %yview, offsets = [%z, %z], sizes = [%one, %n] : !pto.tensor_view<?x?xf32> -> !pto.partition_tensor_view<1x128xf32>
+    pto.tstore ins(%row : !row) outs(%ypart : !pto.partition_tensor_view<1x128xf32>)
+    return
+  }
+}
+// CHECK: TEXPANDS(
+// CHECK-NOT: TEXPANDS(
+// CHECK: TFILLPAD<pto::PadValue::Zero>
+// CHECK: TMATMUL(
+// CHECK: TSTORE(

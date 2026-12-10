@@ -1,0 +1,110 @@
+// Copyright (c) PyPTO Contributors.
+// SPDX-License-Identifier: LicenseRef-CANN-Open-Software-License-Agreement-2.0
+// RUN: sed -n '1,/BEGIN_GENERATED_CASES$/p' %s | ptoas --pto-arch=a1 --pto-level=level3 -o - | FileCheck %s
+!mi = !pto.tile_buf<mat, 16x1024xf16, valid=16x1024, blayout=row_major, slayout=row_major, fractal=512>
+!mw = !pto.tile_buf<mat, 1024x16xf16, blayout=row_major, slayout=row_major, fractal=512>
+!l = !pto.tile_buf<left, 16x1024xf16, valid=16x1024, blayout=row_major, slayout=row_major, fractal=512>
+!r = !pto.tile_buf<right, 1024x16xf16, blayout=row_major, slayout=col_major, fractal=512>
+!a = !pto.tile_buf<acc, 16x16xf32, valid=16x16, blayout=col_major, slayout=row_major, fractal=1024>
+!v = !pto.tile_buf<vec, 16x16xf32, valid=16x16>
+module attributes {pto.target_arch = "a1"} {
+  func.func @long_k_rows16(%x: !pto.ptr<f16>, %w: !pto.ptr<f16>, %y: !pto.ptr<f32>) attributes {pto.entry} {
+    %z = arith.constant 0 : index
+    %one = arith.constant 1 : index
+    %m = arith.constant 16 : index
+    %n = arith.constant 16 : index
+    %k = arith.constant 1024 : index
+    %fullk = arith.constant 2048 : index
+    %fulln = arith.constant 128 : index
+    %addr0 = arith.constant 0 : i64
+    %badaddr = arith.constant 1 : i64
+    %addr32768 = arith.constant 32768 : i64
+    %addr65536 = arith.constant 65536 : i64
+    %xv = pto.make_tensor_view %x, shape = [%m, %fullk], strides = [%fullk, %one] : !pto.tensor_view<?x?xf16>
+    %wv = pto.make_tensor_view %w, shape = [%fullk, %fulln], strides = [%fulln, %one] : !pto.tensor_view<?x?xf16>
+    %yv = pto.make_tensor_view %y, shape = [%m, %n], strides = [%n, %one] : !pto.tensor_view<?x?xf32>
+    %xp0 = pto.partition_view %xv, offsets = [%z, %z], sizes = [%m, %k] : !pto.tensor_view<?x?xf16> -> !pto.partition_tensor_view<16x1024xf16>
+    %wp0 = pto.partition_view %wv, offsets = [%z, %z], sizes = [%k, %n] : !pto.tensor_view<?x?xf16> -> !pto.partition_tensor_view<1024x16xf16>
+    %xp1 = pto.partition_view %xv, offsets = [%z, %k], sizes = [%m, %k] : !pto.tensor_view<?x?xf16> -> !pto.partition_tensor_view<16x1024xf16>
+    %wp1 = pto.partition_view %wv, offsets = [%k, %z], sizes = [%k, %n] : !pto.tensor_view<?x?xf16> -> !pto.partition_tensor_view<1024x16xf16>
+    %yp = pto.partition_view %yv, offsets = [%z, %z], sizes = [%m, %n] : !pto.tensor_view<?x?xf32> -> !pto.partition_tensor_view<16x16xf32>
+    %mi = pto.alloc_tile addr = %addr0 : !mi
+    %mw = pto.alloc_tile addr = %addr32768 : !mw
+    %l = pto.alloc_tile addr = %addr0 : !l
+    %r = pto.alloc_tile addr = %addr0 : !r
+    %a = pto.alloc_tile addr = %addr0 : !a
+    %v = pto.alloc_tile addr = %addr0 : !v
+    pto.tload ins(%xp0 : !pto.partition_tensor_view<16x1024xf16>) outs(%mi : !mi)
+    pto.tload ins(%wp0 : !pto.partition_tensor_view<1024x16xf16>) outs(%mw : !mw)
+    pto.textract ins(%mi, %z, %z : !mi, index, index) outs(%l : !l)
+    pto.tmov ins(%mw : !mw) outs(%r : !r)
+    pto.tmatmul ins(%l, %r : !l, !r) outs(%a : !a)
+    pto.tload ins(%xp1 : !pto.partition_tensor_view<16x1024xf16>) outs(%mi : !mi)
+    pto.tload ins(%wp1 : !pto.partition_tensor_view<1024x16xf16>) outs(%mw : !mw)
+    pto.textract ins(%mi, %z, %z : !mi, index, index) outs(%l : !l)
+    pto.textract ins(%mw, %z, %z : !mw, index, index) outs(%r : !r)
+    pto.tmatmul.acc ins(%a, %l, %r : !a, !l, !r) outs(%a : !a)
+    pto.textract ins(%a, %z, %z : !a, index, index) outs(%v : !v)
+    pto.tstore ins(%v : !v) outs(%yp : !pto.partition_tensor_view<16x16xf32>)
+    return
+  }
+}
+// CHECK-LABEL: long_k_rows16(
+// CHECK: TMATMUL(
+// CHECK: TMATMUL_ACC(
+
+// BEGIN_GENERATED_CASES
+// RUN: sed -n '/BEGIN_G_FULL16$/,/END_G_FULL16$/p' %s | ptoas --pto-arch=a1 --pto-level=level3 -o - | FileCheck %s --check-prefix=G_FULL16
+// BEGIN_G_FULL16
+!mi = !pto.tile_buf<loc=mat, dtype=f16, rows=16, cols=1024, v_row=?, v_col=?, blayout=col_major, slayout=row_major, fractal=512, pad=0>
+!mw = !pto.tile_buf<loc=mat, dtype=f16, rows=1024, cols=16, v_row=?, v_col=?, blayout=col_major, slayout=row_major, fractal=512, pad=0>
+!l = !pto.tile_buf<loc=left, dtype=f16, rows=16, cols=1024, v_row=?, v_col=?, blayout=row_major, slayout=row_major, fractal=512, pad=0>
+!r = !pto.tile_buf<loc=right, dtype=f16, rows=1024, cols=16, v_row=?, v_col=?, blayout=row_major, slayout=col_major, fractal=512, pad=0>
+!a = !pto.tile_buf<loc=acc, dtype=f32, rows=16, cols=16, v_row=?, v_col=?, blayout=col_major, slayout=row_major, fractal=1024, pad=0>
+!v = !pto.tile_buf<loc=vec, dtype=f32, rows=16, cols=16, v_row=?, v_col=?, blayout=row_major, slayout=none_box, fractal=512, pad=0>
+module attributes {pto.target_arch = "a1"} {
+  func.func @generated_full16(%x: !pto.ptr<f16>, %w: !pto.ptr<f16>, %y: !pto.ptr<f32>) attributes {pto.entry} {
+    %z = arith.constant 0 : index
+    %one = arith.constant 1 : index
+    %m = arith.constant 16 : index
+    %n = arith.constant 16 : index
+    %k = arith.constant 1024 : index
+    %fullk = arith.constant 2048 : index
+    %fulln = arith.constant 128 : index
+    %addr0 = arith.constant 0 : i64
+    %badaddr = arith.constant 1 : i64
+    %addr32768 = arith.constant 32768 : i64
+    %addr65536 = arith.constant 65536 : i64
+    %xv = pto.make_tensor_view %x, shape = [%m, %fullk], strides = [%fullk, %one] : !pto.tensor_view<?x?xf16>
+    %wv = pto.make_tensor_view %w, shape = [%fullk, %fulln], strides = [%fulln, %one] : !pto.tensor_view<?x?xf16>
+    %yv = pto.make_tensor_view %y, shape = [%m, %n], strides = [%n, %one] : !pto.tensor_view<?x?xf32>
+    %xp0 = pto.partition_view %xv, offsets = [%z, %z], sizes = [%m, %k] : !pto.tensor_view<?x?xf16> -> !pto.partition_tensor_view<16x1024xf16>
+    %wp0 = pto.partition_view %wv, offsets = [%z, %z], sizes = [%k, %n] : !pto.tensor_view<?x?xf16> -> !pto.partition_tensor_view<1024x16xf16>
+    %xp1 = pto.partition_view %xv, offsets = [%z, %k], sizes = [%m, %k] : !pto.tensor_view<?x?xf16> -> !pto.partition_tensor_view<16x1024xf16>
+    %wp1 = pto.partition_view %wv, offsets = [%k, %z], sizes = [%k, %n] : !pto.tensor_view<?x?xf16> -> !pto.partition_tensor_view<1024x16xf16>
+    %yp = pto.partition_view %yv, offsets = [%z, %z], sizes = [%m, %n] : !pto.tensor_view<?x?xf32> -> !pto.partition_tensor_view<16x16xf32>
+    %mi = pto.alloc_tile addr = %addr0 valid_row = %m valid_col = %k : !mi
+    %mw = pto.alloc_tile addr = %addr32768 valid_row = %k valid_col = %n : !mw
+    %l = pto.alloc_tile addr = %addr0 valid_row = %m valid_col = %k : !l
+    %r = pto.alloc_tile addr = %addr0 valid_row = %k valid_col = %n : !r
+    %a = pto.alloc_tile addr = %addr0 valid_row = %m valid_col = %n : !a
+    %v = pto.alloc_tile addr = %addr0 valid_row = %m valid_col = %n : !v
+    pto.tload ins(%xp0 : !pto.partition_tensor_view<16x1024xf16>) outs(%mi : !mi)
+    pto.tload ins(%wp0 : !pto.partition_tensor_view<1024x16xf16>) outs(%mw : !mw)
+    pto.textract ins(%mi, %z, %z : !mi, index, index) outs(%l : !l)
+    pto.textract ins(%mw, %z, %z : !mw, index, index) outs(%r : !r)
+    pto.tmatmul ins(%l, %r : !l, !r) outs(%a : !a)
+    pto.tload ins(%xp1 : !pto.partition_tensor_view<16x1024xf16>) outs(%mi : !mi)
+    pto.tload ins(%wp1 : !pto.partition_tensor_view<1024x16xf16>) outs(%mw : !mw)
+    pto.textract ins(%mi, %z, %z : !mi, index, index) outs(%l : !l)
+    pto.textract ins(%mw, %z, %z : !mw, index, index) outs(%r : !r)
+    pto.tmatmul.acc ins(%a, %l, %r : !a, !l, !r) outs(%a : !a)
+    pto.textract ins(%a, %z, %z : !a, index, index) outs(%v : !v)
+    pto.tstore ins(%v : !v) outs(%yp : !pto.partition_tensor_view<16x16xf32>)
+    return
+  }
+}
+// END_G_FULL16
+// G_FULL16-NOT: expected integer
+// G_FULL16-LABEL: generated_full16(
+// G_FULL16-NOT: expected integer

@@ -13,4 +13,4 @@ module {
     return
   }
 }
-// CHECK: A1 vector lowering requires static full row-major tile shapes
+// CHECK: A1 vector lowering requires static valid rows and full valid columns

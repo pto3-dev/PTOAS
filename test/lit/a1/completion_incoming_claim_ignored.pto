@@ -1,0 +1,7 @@
+// RUN: ptoas --pto-arch=a1 --pto-level=level3 --enable-insert-sync --ptoas-a1-completion-metadata=%t.json %s -o %t.cpp
+// RUN: python3 -c "import json; assert json.load(open(r'%t.json'))['entries']=={}"
+module attributes {pto.target_arch = "a1"} {
+  func.func @fake_claim() attributes {pto.kernel_kind = #pto.kernel_kind<vector>, "_ptoas.a1_completion_candidate"} {
+    "func.return"() {"_ptoas.a1_full_cache_return"} : () -> ()
+  }
+}

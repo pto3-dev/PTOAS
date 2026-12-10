@@ -1,0 +1,405 @@
+// Copyright (c) PyPTO Contributors.
+// SPDX-License-Identifier: LicenseRef-CANN-Open-Software-License-Agreement-2.0
+// RUN: not ptoas --pto-arch=a1 --pto-level=level3 %s -o - 2>&1 | FileCheck %s
+// Structural fan-out regression, deliberately no timing assertion.
+module attributes {pto.target_arch = "a1"} {
+  func.func @row_argmax_many_readers_padding_rejected(%sink: !pto.ptr<i32>) attributes {pto.entry} {
+    %sa = arith.constant 0 : i64
+    %ta = arith.constant 4096 : i64
+    %da = arith.constant 8192 : i64
+    %zero = arith.constant 0 : index
+    %one = arith.constant 1 : index
+    %src = pto.alloc_tile addr = %sa : !pto.tile_buf<loc=vec, dtype=f32, rows=1, cols=128, v_row=1, v_col=128, blayout=row_major, slayout=none_box, fractal=512, pad=0>
+    %tmp = pto.alloc_tile addr = %ta : !pto.tile_buf<loc=vec, dtype=f32, rows=1, cols=128, v_row=1, v_col=128, blayout=row_major, slayout=none_box, fractal=512, pad=0>
+    %dst = pto.alloc_tile addr = %da : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>
+    pto.trowargmax ins(%src, %tmp : !pto.tile_buf<loc=vec, dtype=f32, rows=1, cols=128, v_row=1, v_col=128, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=1, cols=128, v_row=1, v_col=128, blayout=row_major, slayout=none_box, fractal=512, pad=0>) outs(%dst : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>)
+    %out0 = arith.constant 0 : index
+    %read0 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read0, %sink[%out0] : !pto.ptr<i32>, i32
+    %out1 = arith.constant 1 : index
+    %read1 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read1, %sink[%out1] : !pto.ptr<i32>, i32
+    %out2 = arith.constant 2 : index
+    %read2 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read2, %sink[%out2] : !pto.ptr<i32>, i32
+    %out3 = arith.constant 3 : index
+    %read3 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read3, %sink[%out3] : !pto.ptr<i32>, i32
+    %out4 = arith.constant 4 : index
+    %read4 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read4, %sink[%out4] : !pto.ptr<i32>, i32
+    %out5 = arith.constant 5 : index
+    %read5 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read5, %sink[%out5] : !pto.ptr<i32>, i32
+    %out6 = arith.constant 6 : index
+    %read6 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read6, %sink[%out6] : !pto.ptr<i32>, i32
+    %out7 = arith.constant 7 : index
+    %read7 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read7, %sink[%out7] : !pto.ptr<i32>, i32
+    %out8 = arith.constant 8 : index
+    %read8 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read8, %sink[%out8] : !pto.ptr<i32>, i32
+    %out9 = arith.constant 9 : index
+    %read9 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read9, %sink[%out9] : !pto.ptr<i32>, i32
+    %out10 = arith.constant 10 : index
+    %read10 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read10, %sink[%out10] : !pto.ptr<i32>, i32
+    %out11 = arith.constant 11 : index
+    %read11 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read11, %sink[%out11] : !pto.ptr<i32>, i32
+    %out12 = arith.constant 12 : index
+    %read12 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read12, %sink[%out12] : !pto.ptr<i32>, i32
+    %out13 = arith.constant 13 : index
+    %read13 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read13, %sink[%out13] : !pto.ptr<i32>, i32
+    %out14 = arith.constant 14 : index
+    %read14 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read14, %sink[%out14] : !pto.ptr<i32>, i32
+    %out15 = arith.constant 15 : index
+    %read15 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read15, %sink[%out15] : !pto.ptr<i32>, i32
+    %out16 = arith.constant 16 : index
+    %read16 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read16, %sink[%out16] : !pto.ptr<i32>, i32
+    %out17 = arith.constant 17 : index
+    %read17 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read17, %sink[%out17] : !pto.ptr<i32>, i32
+    %out18 = arith.constant 18 : index
+    %read18 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read18, %sink[%out18] : !pto.ptr<i32>, i32
+    %out19 = arith.constant 19 : index
+    %read19 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read19, %sink[%out19] : !pto.ptr<i32>, i32
+    %out20 = arith.constant 20 : index
+    %read20 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read20, %sink[%out20] : !pto.ptr<i32>, i32
+    %out21 = arith.constant 21 : index
+    %read21 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read21, %sink[%out21] : !pto.ptr<i32>, i32
+    %out22 = arith.constant 22 : index
+    %read22 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read22, %sink[%out22] : !pto.ptr<i32>, i32
+    %out23 = arith.constant 23 : index
+    %read23 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read23, %sink[%out23] : !pto.ptr<i32>, i32
+    %out24 = arith.constant 24 : index
+    %read24 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read24, %sink[%out24] : !pto.ptr<i32>, i32
+    %out25 = arith.constant 25 : index
+    %read25 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read25, %sink[%out25] : !pto.ptr<i32>, i32
+    %out26 = arith.constant 26 : index
+    %read26 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read26, %sink[%out26] : !pto.ptr<i32>, i32
+    %out27 = arith.constant 27 : index
+    %read27 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read27, %sink[%out27] : !pto.ptr<i32>, i32
+    %out28 = arith.constant 28 : index
+    %read28 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read28, %sink[%out28] : !pto.ptr<i32>, i32
+    %out29 = arith.constant 29 : index
+    %read29 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read29, %sink[%out29] : !pto.ptr<i32>, i32
+    %out30 = arith.constant 30 : index
+    %read30 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read30, %sink[%out30] : !pto.ptr<i32>, i32
+    %out31 = arith.constant 31 : index
+    %read31 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read31, %sink[%out31] : !pto.ptr<i32>, i32
+    %out32 = arith.constant 32 : index
+    %read32 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read32, %sink[%out32] : !pto.ptr<i32>, i32
+    %out33 = arith.constant 33 : index
+    %read33 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read33, %sink[%out33] : !pto.ptr<i32>, i32
+    %out34 = arith.constant 34 : index
+    %read34 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read34, %sink[%out34] : !pto.ptr<i32>, i32
+    %out35 = arith.constant 35 : index
+    %read35 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read35, %sink[%out35] : !pto.ptr<i32>, i32
+    %out36 = arith.constant 36 : index
+    %read36 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read36, %sink[%out36] : !pto.ptr<i32>, i32
+    %out37 = arith.constant 37 : index
+    %read37 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read37, %sink[%out37] : !pto.ptr<i32>, i32
+    %out38 = arith.constant 38 : index
+    %read38 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read38, %sink[%out38] : !pto.ptr<i32>, i32
+    %out39 = arith.constant 39 : index
+    %read39 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read39, %sink[%out39] : !pto.ptr<i32>, i32
+    %out40 = arith.constant 40 : index
+    %read40 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read40, %sink[%out40] : !pto.ptr<i32>, i32
+    %out41 = arith.constant 41 : index
+    %read41 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read41, %sink[%out41] : !pto.ptr<i32>, i32
+    %out42 = arith.constant 42 : index
+    %read42 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read42, %sink[%out42] : !pto.ptr<i32>, i32
+    %out43 = arith.constant 43 : index
+    %read43 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read43, %sink[%out43] : !pto.ptr<i32>, i32
+    %out44 = arith.constant 44 : index
+    %read44 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read44, %sink[%out44] : !pto.ptr<i32>, i32
+    %out45 = arith.constant 45 : index
+    %read45 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read45, %sink[%out45] : !pto.ptr<i32>, i32
+    %out46 = arith.constant 46 : index
+    %read46 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read46, %sink[%out46] : !pto.ptr<i32>, i32
+    %out47 = arith.constant 47 : index
+    %read47 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read47, %sink[%out47] : !pto.ptr<i32>, i32
+    %out48 = arith.constant 48 : index
+    %read48 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read48, %sink[%out48] : !pto.ptr<i32>, i32
+    %out49 = arith.constant 49 : index
+    %read49 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read49, %sink[%out49] : !pto.ptr<i32>, i32
+    %out50 = arith.constant 50 : index
+    %read50 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read50, %sink[%out50] : !pto.ptr<i32>, i32
+    %out51 = arith.constant 51 : index
+    %read51 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read51, %sink[%out51] : !pto.ptr<i32>, i32
+    %out52 = arith.constant 52 : index
+    %read52 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read52, %sink[%out52] : !pto.ptr<i32>, i32
+    %out53 = arith.constant 53 : index
+    %read53 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read53, %sink[%out53] : !pto.ptr<i32>, i32
+    %out54 = arith.constant 54 : index
+    %read54 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read54, %sink[%out54] : !pto.ptr<i32>, i32
+    %out55 = arith.constant 55 : index
+    %read55 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read55, %sink[%out55] : !pto.ptr<i32>, i32
+    %out56 = arith.constant 56 : index
+    %read56 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read56, %sink[%out56] : !pto.ptr<i32>, i32
+    %out57 = arith.constant 57 : index
+    %read57 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read57, %sink[%out57] : !pto.ptr<i32>, i32
+    %out58 = arith.constant 58 : index
+    %read58 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read58, %sink[%out58] : !pto.ptr<i32>, i32
+    %out59 = arith.constant 59 : index
+    %read59 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read59, %sink[%out59] : !pto.ptr<i32>, i32
+    %out60 = arith.constant 60 : index
+    %read60 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read60, %sink[%out60] : !pto.ptr<i32>, i32
+    %out61 = arith.constant 61 : index
+    %read61 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read61, %sink[%out61] : !pto.ptr<i32>, i32
+    %out62 = arith.constant 62 : index
+    %read62 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read62, %sink[%out62] : !pto.ptr<i32>, i32
+    %out63 = arith.constant 63 : index
+    %read63 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read63, %sink[%out63] : !pto.ptr<i32>, i32
+    %out64 = arith.constant 64 : index
+    %read64 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read64, %sink[%out64] : !pto.ptr<i32>, i32
+    %out65 = arith.constant 65 : index
+    %read65 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read65, %sink[%out65] : !pto.ptr<i32>, i32
+    %out66 = arith.constant 66 : index
+    %read66 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read66, %sink[%out66] : !pto.ptr<i32>, i32
+    %out67 = arith.constant 67 : index
+    %read67 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read67, %sink[%out67] : !pto.ptr<i32>, i32
+    %out68 = arith.constant 68 : index
+    %read68 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read68, %sink[%out68] : !pto.ptr<i32>, i32
+    %out69 = arith.constant 69 : index
+    %read69 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read69, %sink[%out69] : !pto.ptr<i32>, i32
+    %out70 = arith.constant 70 : index
+    %read70 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read70, %sink[%out70] : !pto.ptr<i32>, i32
+    %out71 = arith.constant 71 : index
+    %read71 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read71, %sink[%out71] : !pto.ptr<i32>, i32
+    %out72 = arith.constant 72 : index
+    %read72 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read72, %sink[%out72] : !pto.ptr<i32>, i32
+    %out73 = arith.constant 73 : index
+    %read73 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read73, %sink[%out73] : !pto.ptr<i32>, i32
+    %out74 = arith.constant 74 : index
+    %read74 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read74, %sink[%out74] : !pto.ptr<i32>, i32
+    %out75 = arith.constant 75 : index
+    %read75 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read75, %sink[%out75] : !pto.ptr<i32>, i32
+    %out76 = arith.constant 76 : index
+    %read76 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read76, %sink[%out76] : !pto.ptr<i32>, i32
+    %out77 = arith.constant 77 : index
+    %read77 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read77, %sink[%out77] : !pto.ptr<i32>, i32
+    %out78 = arith.constant 78 : index
+    %read78 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read78, %sink[%out78] : !pto.ptr<i32>, i32
+    %out79 = arith.constant 79 : index
+    %read79 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read79, %sink[%out79] : !pto.ptr<i32>, i32
+    %out80 = arith.constant 80 : index
+    %read80 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read80, %sink[%out80] : !pto.ptr<i32>, i32
+    %out81 = arith.constant 81 : index
+    %read81 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read81, %sink[%out81] : !pto.ptr<i32>, i32
+    %out82 = arith.constant 82 : index
+    %read82 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read82, %sink[%out82] : !pto.ptr<i32>, i32
+    %out83 = arith.constant 83 : index
+    %read83 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read83, %sink[%out83] : !pto.ptr<i32>, i32
+    %out84 = arith.constant 84 : index
+    %read84 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read84, %sink[%out84] : !pto.ptr<i32>, i32
+    %out85 = arith.constant 85 : index
+    %read85 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read85, %sink[%out85] : !pto.ptr<i32>, i32
+    %out86 = arith.constant 86 : index
+    %read86 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read86, %sink[%out86] : !pto.ptr<i32>, i32
+    %out87 = arith.constant 87 : index
+    %read87 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read87, %sink[%out87] : !pto.ptr<i32>, i32
+    %out88 = arith.constant 88 : index
+    %read88 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read88, %sink[%out88] : !pto.ptr<i32>, i32
+    %out89 = arith.constant 89 : index
+    %read89 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read89, %sink[%out89] : !pto.ptr<i32>, i32
+    %out90 = arith.constant 90 : index
+    %read90 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read90, %sink[%out90] : !pto.ptr<i32>, i32
+    %out91 = arith.constant 91 : index
+    %read91 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read91, %sink[%out91] : !pto.ptr<i32>, i32
+    %out92 = arith.constant 92 : index
+    %read92 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read92, %sink[%out92] : !pto.ptr<i32>, i32
+    %out93 = arith.constant 93 : index
+    %read93 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read93, %sink[%out93] : !pto.ptr<i32>, i32
+    %out94 = arith.constant 94 : index
+    %read94 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read94, %sink[%out94] : !pto.ptr<i32>, i32
+    %out95 = arith.constant 95 : index
+    %read95 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read95, %sink[%out95] : !pto.ptr<i32>, i32
+    %out96 = arith.constant 96 : index
+    %read96 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read96, %sink[%out96] : !pto.ptr<i32>, i32
+    %out97 = arith.constant 97 : index
+    %read97 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read97, %sink[%out97] : !pto.ptr<i32>, i32
+    %out98 = arith.constant 98 : index
+    %read98 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read98, %sink[%out98] : !pto.ptr<i32>, i32
+    %out99 = arith.constant 99 : index
+    %read99 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read99, %sink[%out99] : !pto.ptr<i32>, i32
+    %out100 = arith.constant 100 : index
+    %read100 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read100, %sink[%out100] : !pto.ptr<i32>, i32
+    %out101 = arith.constant 101 : index
+    %read101 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read101, %sink[%out101] : !pto.ptr<i32>, i32
+    %out102 = arith.constant 102 : index
+    %read102 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read102, %sink[%out102] : !pto.ptr<i32>, i32
+    %out103 = arith.constant 103 : index
+    %read103 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read103, %sink[%out103] : !pto.ptr<i32>, i32
+    %out104 = arith.constant 104 : index
+    %read104 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read104, %sink[%out104] : !pto.ptr<i32>, i32
+    %out105 = arith.constant 105 : index
+    %read105 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read105, %sink[%out105] : !pto.ptr<i32>, i32
+    %out106 = arith.constant 106 : index
+    %read106 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read106, %sink[%out106] : !pto.ptr<i32>, i32
+    %out107 = arith.constant 107 : index
+    %read107 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read107, %sink[%out107] : !pto.ptr<i32>, i32
+    %out108 = arith.constant 108 : index
+    %read108 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read108, %sink[%out108] : !pto.ptr<i32>, i32
+    %out109 = arith.constant 109 : index
+    %read109 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read109, %sink[%out109] : !pto.ptr<i32>, i32
+    %out110 = arith.constant 110 : index
+    %read110 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read110, %sink[%out110] : !pto.ptr<i32>, i32
+    %out111 = arith.constant 111 : index
+    %read111 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read111, %sink[%out111] : !pto.ptr<i32>, i32
+    %out112 = arith.constant 112 : index
+    %read112 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read112, %sink[%out112] : !pto.ptr<i32>, i32
+    %out113 = arith.constant 113 : index
+    %read113 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read113, %sink[%out113] : !pto.ptr<i32>, i32
+    %out114 = arith.constant 114 : index
+    %read114 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read114, %sink[%out114] : !pto.ptr<i32>, i32
+    %out115 = arith.constant 115 : index
+    %read115 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read115, %sink[%out115] : !pto.ptr<i32>, i32
+    %out116 = arith.constant 116 : index
+    %read116 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read116, %sink[%out116] : !pto.ptr<i32>, i32
+    %out117 = arith.constant 117 : index
+    %read117 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read117, %sink[%out117] : !pto.ptr<i32>, i32
+    %out118 = arith.constant 118 : index
+    %read118 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read118, %sink[%out118] : !pto.ptr<i32>, i32
+    %out119 = arith.constant 119 : index
+    %read119 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read119, %sink[%out119] : !pto.ptr<i32>, i32
+    %out120 = arith.constant 120 : index
+    %read120 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read120, %sink[%out120] : !pto.ptr<i32>, i32
+    %out121 = arith.constant 121 : index
+    %read121 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read121, %sink[%out121] : !pto.ptr<i32>, i32
+    %out122 = arith.constant 122 : index
+    %read122 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read122, %sink[%out122] : !pto.ptr<i32>, i32
+    %out123 = arith.constant 123 : index
+    %read123 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read123, %sink[%out123] : !pto.ptr<i32>, i32
+    %out124 = arith.constant 124 : index
+    %read124 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read124, %sink[%out124] : !pto.ptr<i32>, i32
+    %out125 = arith.constant 125 : index
+    %read125 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read125, %sink[%out125] : !pto.ptr<i32>, i32
+    %out126 = arith.constant 126 : index
+    %read126 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read126, %sink[%out126] : !pto.ptr<i32>, i32
+    %out127 = arith.constant 127 : index
+    %read127 = pto.tgetval ins(%dst, %zero : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %read127, %sink[%out127] : !pto.ptr<i32>, i32
+    %bad = pto.tgetval ins(%dst, %one : !pto.tile_buf<loc=vec, dtype=i32, rows=8, cols=1, v_row=1, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>, index) outs : i32
+    pto.store %bad, %sink[%zero] : !pto.ptr<i32>, i32
+    return
+  }
+}
+// CHECK: error:

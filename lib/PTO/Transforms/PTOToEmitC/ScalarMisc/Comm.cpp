@@ -209,6 +209,19 @@ struct PTOSignalCommToEmitC : public OpConversionPattern<SignalOp> {
     if (failed(signalGT))
       return rewriter.notifyMatchFailure(op, "failed to materialize signal operand");
 
+    if constexpr (!std::is_same_v<SignalOp, pto::TTestOp>) {
+      if (getTargetArch(op.getOperation()) == PTOArch::A1) {
+        if constexpr (std::is_same_v<SignalOp, pto::TNotifyOp>)
+          rewriter.create<emitc::CallOpaqueOp>(op.getLoc(), TypeRange{}, "pto::A1NotifySet",
+              ArrayAttr{}, ArrayAttr{}, ValueRange{*signalGT, adaptor.getValue()});
+        else
+          rewriter.create<emitc::CallOpaqueOp>(op.getLoc(), TypeRange{}, "pto::A1WaitEqual",
+              ArrayAttr{}, ArrayAttr{}, ValueRange{*signalGT, adaptor.getCmpValue()});
+        rewriter.eraseOp(op);
+        return success();
+      }
+    }
+
     if constexpr (std::is_same_v<SignalOp, pto::TNotifyOp>) {
       auto notifyTy =
           emitc::OpaqueType::get(rewriter.getContext(), "pto::comm::NotifyOp");

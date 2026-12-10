@@ -1,0 +1,16 @@
+// Copyright (c) PyPTO Contributors.
+// SPDX-License-Identifier: LicenseRef-CANN-Open-Software-License-Agreement-2.0
+// RUN: not ptoas --pto-arch=a1 --pto-level=level3 %s -o - 2>&1 | FileCheck %s
+module attributes {pto.target_arch = "a1"} {
+  func.func @row_expand_mul_factor_alias_destination_rejected() attributes {pto.entry} {
+    %c0 = arith.constant 0 : i64
+    %cf = arith.constant 8192 : i64
+    %cd = arith.constant 8192 : i64
+    %values = pto.alloc_tile addr = %c0 : !pto.tile_buf<loc=vec, dtype=f32, rows=4, cols=128, v_row=4, v_col=128, blayout=row_major, slayout=none_box, fractal=512, pad=0>
+    %factor = pto.alloc_tile addr = %cf : !pto.tile_buf<loc=vec, dtype=f32, rows=8, cols=1, v_row=4, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>
+    %destination = pto.alloc_tile addr = %cd : !pto.tile_buf<loc=vec, dtype=f32, rows=4, cols=128, v_row=4, v_col=128, blayout=row_major, slayout=none_box, fractal=512, pad=0>
+    pto.trowexpandmul ins(%values, %factor : !pto.tile_buf<loc=vec, dtype=f32, rows=4, cols=128, v_row=4, v_col=128, blayout=row_major, slayout=none_box, fractal=512, pad=0>, !pto.tile_buf<loc=vec, dtype=f32, rows=8, cols=1, v_row=4, v_col=1, blayout=col_major, slayout=none_box, fractal=512, pad=0>) outs(%destination : !pto.tile_buf<loc=vec, dtype=f32, rows=4, cols=128, v_row=4, v_col=128, blayout=row_major, slayout=none_box, fractal=512, pad=0>)
+    return
+  }
+}
+// CHECK: A1 row-expand multiply requires disjoint factor storage and exact-or-disjoint value storage.

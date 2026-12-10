@@ -35,4 +35,4 @@ module attributes {pto.target_arch = "a1"} {
     return
   }
 }
-// CHECK: full aligned rows in [16, 2048] and 16 columns
+// CHECK: A1 matrix tiles require FP16/INT8 ZZ/NZ Mat, ZZ Left/ZN Right or FP32/INT32 NZ Acc layouts.

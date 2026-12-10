@@ -1,0 +1,37 @@
+// Copyright (c) 2026 Huawei Technologies Co., Ltd.
+// This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+// CANN Open Software License Agreement Version 2.0 (the "License").
+// Please refer to the License for details. You may not use this file except in compliance with the License.
+// THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+// INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+// See LICENSE in the root of the software repository for the full text of the License.
+
+// RUN: not ptoas --pto-arch=a1 %s -o - 2>&1 | FileCheck %s
+
+!tile = !pto.tile_buf<mat, 32x128xi8, valid=20x128, blayout=col_major, slayout=row_major, fractal=512>
+module attributes {pto.target_arch = "a1"} {
+  func.func @pipeline_shift(%input: !pto.ptr<i8>, %unknown: index) attributes {pto.entry} {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c16 = arith.constant 16 : index
+    %c20 = arith.constant 20 : index
+    %c64 = arith.constant 64 : index
+    %c128 = arith.constant 128 : index
+    %c256 = arith.constant 256 : index
+    %c768 = arith.constant 768 : index
+    %c1920 = arith.constant 1920 : index
+    %c2048 = arith.constant 2048 : index
+    %huge = arith.constant 9223372036854775807 : index
+    %negative = arith.constant -256 : index
+    %view = pto.make_tensor_view %input, shape = [%c20, %c2048], strides = [%c2048, %c1] : !pto.tensor_view<?x?xi8>
+    scf.for %k = %c128 to %c1920 step %c256 {
+      %shift = arith.addi %k, %unknown : index
+      %offset = arith.maxsi %shift, %c0 : index
+      %part = pto.partition_view %view, offsets = [%c0, %offset], sizes = [%c20, %c128] : !pto.tensor_view<?x?xi8> -> !pto.partition_tensor_view<20x128xi8>
+      %a = pto.alloc_tile : !tile
+      pto.tload ins(%part : !pto.partition_tensor_view<20x128xi8>) outs(%a : !tile)
+    }
+    return
+  }
+}
+// CHECK: A1 DMA requires matching static tile sizes and nonnegative aligned partition offsets.

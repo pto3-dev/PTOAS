@@ -1,0 +1,31 @@
+// Copyright (c) 2026 Huawei Technologies Co., Ltd.
+// This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+// CANN Open Software License Agreement Version 2.0 (the "License").
+// Please refer to the License for details. You may not use this file except in compliance with the License.
+// THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+// INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+// See LICENSE in the root of the software repository for the full text of the License.
+
+// RUN: ptoas --pto-arch=a1 %s -o - | FileCheck %s
+
+!v = !pto.tile_buf<vec, 1x16xi32>
+module attributes {pto.target_arch = "a1"} {
+  func.func @bounded_sum(%input: !pto.ptr<i32>) attributes {pto.entry} {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c16 = arith.constant 16 : index
+    %c256 = arith.constant 256 : index
+    %c5120 = arith.constant 5120 : index
+    %view = pto.make_tensor_view %input, shape = [%c1, %c5120], strides = [%c5120, %c1] {layout = #pto.layout<nd>} : !pto.tensor_view<?x?xi32>
+    %tile = pto.alloc_tile : !v
+    scf.for %column = %c0 to %c5120 step %c256 {
+      scf.for %panel = %c0 to %c256 step %c16 {
+        %offset = arith.addi %column, %panel : index
+        %part = pto.partition_view %view, offsets = [%c0, %offset], sizes = [%c1, %c16] : !pto.tensor_view<?x?xi32> -> !pto.partition_tensor_view<1x16xi32>
+        pto.tload ins(%part : !pto.partition_tensor_view<1x16xi32>) outs(%tile : !v)
+      }
+    }
+    return
+  }
+}
+// CHECK: TLOAD(

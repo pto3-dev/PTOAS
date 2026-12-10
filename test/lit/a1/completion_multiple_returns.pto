@@ -1,0 +1,26 @@
+// RUN: ptoas --pto-arch=a1 --pto-level=level3 --enable-insert-sync --ptoas-a1-completion-metadata=%t.json %s -o %t.cpp
+// RUN: FileCheck %s < %t.cpp
+// RUN: python3 -c "import json; e=json.load(open(r'%t.json'))['entries']['two_returns']; assert e['return_count']==1 and e['all_successful_returns'] and e['all_participating_cores']"
+module attributes {pto.target_arch = "a1"} {
+  func.func @two_returns(%dst: !pto.ptr<i32>, %which: i1) attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {
+    %zero = arith.constant 0 : index
+    %one = arith.constant 1 : i32
+    %two = arith.constant 2 : i32
+    cf.cond_br %which, ^yes, ^no
+  ^yes:
+    pto.store %one, %dst[%zero] : !pto.ptr<i32>, i32
+    return
+  ^no:
+    pto.store %two, %dst[%zero] : !pto.ptr<i32>, i32
+    return
+  }
+}
+// The normal pipeline folds both source exits to one select/store/return.
+// CHECK-LABEL: void two_returns(
+// CHECK: const int32_t [[ONE:v[0-9]+]] = 1;
+// CHECK: const int32_t [[TWO:v[0-9]+]] = 2;
+// CHECK: int32_t [[VALUE:v[0-9]+]] = {{.*}} ? [[ONE]] : [[TWO]];
+// CHECK: = [[VALUE]];
+// CHECK: #endif // __DAV_VEC__
+// CHECK: PTOAS__A1_COMPLETE_CACHE();
+// CHECK-NEXT: return;

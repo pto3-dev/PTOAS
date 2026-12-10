@@ -1,0 +1,50 @@
+// Copyright (c) PyPTO Contributors.
+// SPDX-License-Identifier: LicenseRef-CANN-Open-Software-License-Agreement-2.0
+// RUN: not ptoas --pto-arch=a1 --pto-level=level3 %s -o - 2>&1 | FileCheck %s
+!ma = !pto.tile_buf<mat, 16x16xf16, blayout=row_major, slayout=row_major, fractal=512>
+!mb = !pto.tile_buf<mat, 16x128xf16, blayout=col_major, slayout=row_major, fractal=512>
+!lhs = !pto.tile_buf<left, 16x16xf16, blayout=col_major, slayout=row_major, fractal=512>
+!rhs = !pto.tile_buf<right, 16x128xf16, blayout=row_major, slayout=col_major, fractal=512>
+!acc = !pto.tile_buf<acc, 16x128xf32, blayout=col_major, slayout=row_major, fractal=1024>
+!raw = !pto.tile_buf<vec, 16x128xf32, valid=16x128, blayout=col_major, slayout=row_major, fractal=1024>
+!row = !pto.tile_buf<vec, 1x128xf32, valid=1x128, blayout=row_major, slayout=none_box, fractal=512>
+module attributes {pto.target_arch = "a1"} {
+  func.func @raw_fp32_unknown_lane(%x: !pto.ptr<f16>, %w: !pto.ptr<f16>, %y: !pto.ptr<f32>, %unknown: index) attributes {pto.entry, pto.kernel_kind = #pto.kernel_kind<cube>} {
+    %z = arith.constant 0 : index
+    %one = arith.constant 1 : index
+    %m = arith.constant 16 : index
+    %n = arith.constant 128 : index
+    %rsize = arith.constant 1 : index
+    %outwidth = arith.constant 128 : index
+    %lane = arith.constant 0 : index
+    %column = arith.constant 0 : index
+    %end = arith.constant 16 : index
+    %badvalid = arith.constant 15 : index
+    %base0 = arith.constant 0 : i64
+    %baseB = arith.constant 32768 : i64
+    %baseRaw = arith.constant 4096 : i64
+    %baseRow = arith.constant 16384 : i64
+    %a = pto.alloc_tile addr = %base0 : !ma
+    %b = pto.alloc_tile addr = %baseB : !mb
+    %l = pto.alloc_tile addr = %base0 : !lhs
+    %r = pto.alloc_tile addr = %base0 : !rhs
+    %c = pto.alloc_tile addr = %base0 : !acc
+    %packed = pto.alloc_tile addr = %baseRaw : !raw
+    %active = pto.alloc_tile addr = %baseRow : !row
+    %input = pto.make_tensor_view %x, shape = [%m, %m], strides = [%m, %one] : !pto.tensor_view<?x?xf16>
+    %weight = pto.make_tensor_view %w, shape = [%m, %n], strides = [%n, %one] : !pto.tensor_view<?x?xf16>
+    %output = pto.make_tensor_view %y, shape = [%rsize, %outwidth], strides = [%outwidth, %one] : !pto.tensor_view<?x?xf32>
+    %ap = pto.partition_view %input, offsets = [%z, %z], sizes = [%m, %m] : !pto.tensor_view<?x?xf16> -> !pto.partition_tensor_view<16x16xf16>
+    %bp = pto.partition_view %weight, offsets = [%z, %z], sizes = [%m, %n] : !pto.tensor_view<?x?xf16> -> !pto.partition_tensor_view<16x128xf16>
+    pto.tload ins(%ap : !pto.partition_tensor_view<16x16xf16>) outs(%a : !ma)
+    pto.tload ins(%bp : !pto.partition_tensor_view<16x128xf16>) outs(%b : !mb)
+    pto.tmov ins(%a : !ma) outs(%l : !lhs)
+    pto.tmov ins(%b : !mb) outs(%r : !rhs)
+    pto.tmatmul ins(%l, %r : !lhs, !rhs) outs(%c : !acc)
+    pto.tmov ins(%c : !acc) outs(%packed : !raw) {accToVecMode = #pto.acc_to_vec_mode<single_mode_vec0>}
+    pto.textract ins(%packed, %unknown, %column : !raw, index, index) outs(%active : !row)
+    return
+  }
+}
+// CHECK: A1 FP32 raw NZ extract requires a bounded full-width R-row window, dominating writeback and disjoint storage.
+// CHECK-NOT: expected integer

@@ -21,7 +21,7 @@ struct A1MemorySpec {
     uint64_t capacityBytes;
     uint64_t alignmentBytes;
 };
-inline constexpr uint64_t kA1UBCapacityBytes = 128 * 1024;
+inline constexpr uint64_t kA1UBCapacityBytes = 160 * 1024;
 inline constexpr unsigned kA1ReservedEventId = 7;
 
 inline A1MemorySpec getA1MemorySpec(AddressSpace space)

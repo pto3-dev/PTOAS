@@ -18,4 +18,4 @@ module attributes {pto.target_arch = "a1"} {
     return
   }
 }
-// CHECK: A1 conversion requires an FP16/FP32 Vec pair
+// CHECK: A1 conversion requires qualified floating or quantization Vec pairs and rounding

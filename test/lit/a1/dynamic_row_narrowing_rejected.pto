@@ -1,0 +1,37 @@
+// Copyright (c) 2026 Huawei Technologies Co., Ltd.
+// This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+// CANN Open Software License Agreement Version 2.0 (the "License").
+// Please refer to the License for details. You may not use this file except in compliance with the License.
+// THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+// INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+// See LICENSE in the root of the software repository for the full text of the License.
+
+// RUN: not ptoas --pto-arch=a1 --pto-level=level3 %s -o - 2>&1 | FileCheck %s
+module attributes {pto.target_arch = "a1"} {
+  func.func @dynamic_row_narrowing_rejected(%raw: i32, %other: i32, %wide: i64, %height: index, %other_height: index, %src: !pto.ptr<f16>) attributes {pto.entry} {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %width = arith.constant 128 : index
+    %stride = arith.constant 128 : index
+    %tile_rows = arith.constant 1 : index
+    %addr = arith.constant 0 : i64
+    %id = arith.index_cast %raw : i32 to index
+    %other_id = arith.index_cast %other : i32 to index
+    %wide_id = arith.index_cast %wide : i64 to index
+    %narrow = arith.trunci %wide : i64 to i32
+    %narrow_id = arith.index_cast %narrow : i32 to index
+    %view = pto.make_tensor_view %src, shape = [%height, %width], strides = [%stride, %c1] {layout = #pto.layout<nd>} : !pto.tensor_view<?x?xf16>
+    %tile = pto.alloc_tile addr = %addr : !pto.tile_buf<loc=vec, dtype=f16, rows=1, cols=128, v_row=1, v_col=128, blayout=row_major, slayout=none_box, fractal=512, pad=0>
+    %lower = arith.cmpi sge, %narrow_id, %c0 : index
+    %upper = arith.cmpi slt, %narrow_id, %height : index
+    scf.if %lower {
+      scf.if %upper {
+      %offset = arith.maxsi %wide_id, %c0 : index
+      %part = pto.partition_view %view, offsets = [%offset, %c0], sizes = [%tile_rows, %width] : !pto.tensor_view<?x?xf16> -> !pto.partition_tensor_view<1x128xf16>
+      pto.tload ins(%part : !pto.partition_tensor_view<1x128xf16>) outs(%tile : !pto.tile_buf<loc=vec, dtype=f16, rows=1, cols=128, v_row=1, v_col=128, blayout=row_major, slayout=none_box, fractal=512, pad=0>)
+      }
+    }
+    return
+  }
+}
+// CHECK: A1 dynamic-row DMA requires a one-row Vec tile with dominating signed bounds on its actual extent.

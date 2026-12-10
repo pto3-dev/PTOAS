@@ -8,6 +8,20 @@
 
 // Included by PTO.cpp as part of the PTO IR implementation translation unit.
 
+LogicalResult pto::TMulAccOp::verify() {
+  auto dst = dyn_cast<TileBufType>(getDst().getType());
+  if (!dst || getLhs().getType() != dst || getRhs().getType() != dst ||
+      !dst.getElementType().isF32() || dst.getShape().size() != 2 ||
+      dst.getBLayoutValueI32() != static_cast<int32_t>(BLayout::RowMajor) ||
+      dst.getSLayoutValueI32() != static_cast<int32_t>(SLayout::NoneBox) ||
+      cast<AddressSpaceAttr>(dst.getMemorySpace()).getAddressSpace() != AddressSpace::VEC)
+    return emitOpError("expects three full row-major FP32 Vec tiles of the same type");
+  for (auto [physical, valid] : llvm::zip(dst.getShape(), dst.getValidShape()))
+    if (!ShapedType::isDynamic(valid) && physical != valid)
+      return emitOpError("requires full valid tile extents");
+  return success();
+}
+
 LogicalResult pto::TAxpyOp::verify() {
   auto verifyA2A3 = [this]() -> LogicalResult {
     return verifyTAxpyArch(*this, /*allowBf16=*/false);

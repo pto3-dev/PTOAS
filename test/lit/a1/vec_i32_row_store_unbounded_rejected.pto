@@ -1,0 +1,27 @@
+// Copyright (c) PyPTO Contributors.
+// SPDX-License-Identifier: LicenseRef-CANN-Open-Software-License-Agreement-2.0
+// RUN: not ptoas --pto-arch=a1 --pto-level=level3 %s -o - 2>&1 | FileCheck %s
+!parent = !pto.tile_buf<vec, 16x16xi32, valid=16x16, blayout=row_major, slayout=none_box, fractal=512>
+!row = !pto.tile_buf<vec, 1x16xi32, valid=1x16, blayout=row_major, slayout=none_box, fractal=512>
+module attributes {pto.target_arch = "a1"} {
+  func.func @vec_i32_row_store_unbounded_rejected(%x: !pto.ptr<i32>, %y: !pto.ptr<i32>, %unknown: index) attributes {pto.entry} {
+    %z = arith.constant 0 : index
+    %one = arith.constant 1 : index
+    %sixteen = arith.constant 16 : index
+    %windowrows = arith.constant 1 : index
+    %upper = arith.constant 16 : index
+    %base = arith.constant 32 : i64
+    %cache = pto.alloc_tile addr = %base : !parent
+    %input = pto.make_tensor_view %x, shape = [%sixteen, %sixteen], strides = [%sixteen, %one] : !pto.tensor_view<?x?xi32>
+    %in = pto.partition_view %input, offsets = [%z, %z], sizes = [%sixteen, %sixteen] : !pto.tensor_view<?x?xi32> -> !pto.partition_tensor_view<16x16xi32>
+    pto.tload ins(%in : !pto.partition_tensor_view<16x16xi32>) outs(%cache : !parent)
+    %output = pto.make_tensor_view %y, shape = [%sixteen, %sixteen], strides = [%sixteen, %one] : !pto.tensor_view<?x?xi32>
+    scf.for %lane = %z to %upper step %one {
+      %view = pto.subview %cache[%unknown, %z] sizes [1, 16] : !parent -> !row
+      %out = pto.partition_view %output, offsets = [%lane, %z], sizes = [%windowrows, %sixteen] : !pto.tensor_view<?x?xi32> -> !pto.partition_tensor_view<1x16xi32>
+      pto.tstore ins(%view : !row) outs(%out : !pto.partition_tensor_view<1x16xi32>)
+    }
+    return
+  }
+}
+// CHECK: A1 subview requires a proven M16 INT8 cached-row TLOAD only.

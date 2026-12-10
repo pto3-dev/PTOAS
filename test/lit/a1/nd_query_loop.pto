@@ -1,0 +1,41 @@
+// Copyright (c) 2026 Huawei Technologies Co., Ltd.
+// This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+// CANN Open Software License Agreement Version 2.0 (the "License").
+// Please refer to the License for details. You may not use this file except in compliance with the License.
+// THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+// INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+// See LICENSE in the root of the software repository for the full text of the License.
+
+// RUN: ptoas --pto-arch=a1 --pto-level=level3 %s -o - | FileCheck %s
+module attributes {pto.target_arch = "a1"} {
+  func.func @nd_query_loop(%src: !pto.ptr<f16>) attributes {pto.entry} {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c2 = arith.constant 2 : index
+    %c4 = arith.constant 4 : index
+    %c8 = arith.constant 8 : index
+    %c16 = arith.constant 16 : index
+    %c40 = arith.constant 40 : index
+    %c80 = arith.constant 80 : index
+    %c128 = arith.constant 128 : index
+    %s0 = arith.muli %c16, %c128 : index
+    %addr = arith.constant 0 : i64
+    %view = pto.make_tensor_view %src, shape = [%c80, %c16, %c128], strides = [%s0, %c128, %c1] {layout = #pto.layout<nd>} : !pto.tensor_view<80x16x128xf16>
+    %tile = pto.alloc_tile addr = %addr : !pto.tile_buf<loc=vec, dtype=f16, rows=8, cols=128, v_row=8, v_col=128, blayout=row_major, slayout=none_box, fractal=512, pad=0>
+    scf.for %group = %c0 to %c40 step %c1 {
+      %row = arith.divsi %group, %c2 : index
+      %rem = arith.remsi %group, %c2 : index
+      %head0 = arith.muli %rem, %c2 : index
+      scf.for %delta = %c0 to %c2 step %c1 {
+        %head = arith.addi %head0, %delta : index
+        %base = arith.muli %row, %c4 : index
+        %task = arith.addi %base, %head : index
+        %part = pto.partition_view %view, offsets = [%task, %c0, %c0], sizes = [%c1, %c8, %c128] : !pto.tensor_view<80x16x128xf16> -> !pto.partition_tensor_view<1x8x128xf16>
+        pto.tload ins(%part : !pto.partition_tensor_view<1x8x128xf16>) outs(%tile : !pto.tile_buf<loc=vec, dtype=f16, rows=8, cols=128, v_row=8, v_col=128, blayout=row_major, slayout=none_box, fractal=512, pad=0>)
+      }
+    }
+    return
+  }
+}
+// CHECK: Shape<1, 1, 1, 8, 128>
+// CHECK: TLOAD(

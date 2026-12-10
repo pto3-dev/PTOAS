@@ -139,12 +139,12 @@ static bool isA1MatZeroTailFillTypes(Operation* op, pto::TileBufType src, pto::T
   const auto storage = [](pto::TileBufType type) {
     const auto space = type ? dyn_cast_or_null<pto::AddressSpaceAttr>(type.getMemorySpace()) : pto::AddressSpaceAttr{};
     return space && space.getAddressSpace() == pto::AddressSpace::MAT && type.getElementType().isF16() &&
-        type.getShape().size() == 2 && type.getShape()[0] == 128 && type.getShape()[1] == 128 &&
+        type.getShape().size() == 2 && (type.getShape()[0] == 64 || type.getShape()[0] == 128) && type.getShape()[1] == 128 &&
         type.getBLayoutValueI32() == static_cast<int32_t>(pto::BLayout::ColMajor) &&
         type.getSLayoutValueI32() == static_cast<int32_t>(pto::SLayout::RowMajor) &&
         type.getSFractalSizeI32() == 512 && type.getCompactModeI32() == 0;
   };
-  if (!pto::isTargetArchA1(op) || !storage(src) || !storage(dst)) return false;
+  if (!pto::isTargetArchA1(op) || !storage(src) || !storage(dst) || src.getShape() != dst.getShape()) return false;
   bool fullDestination = dst.getValidShape() == dst.getShape();
   if (!fullDestination && destination) {
     auto alloc = destination.getDefiningOp<pto::AllocTileOp>();
@@ -156,7 +156,7 @@ static bool isA1MatZeroTailFillTypes(Operation* op, pto::TileBufType src, pto::T
         Value operand = axis == 0 ? alloc.getValidRow() : alloc.getValidCol();
         extent = operand ? mlir::getConstantIntValue(operand) : std::nullopt;
       }
-      fullDestination = extent.value_or(-1) == 128;
+      fullDestination = extent.value_or(-1) == dst.getShape()[axis];
     }
   }
   return src.getValidShape().size() == 2 &&

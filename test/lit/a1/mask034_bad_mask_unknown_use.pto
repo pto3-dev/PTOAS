@@ -1,0 +1,29 @@
+// Copyright (c) PyPTO Contributors.
+// SPDX-License-Identifier: LicenseRef-CANN-Open-Software-License-Agreement-2.0
+// RUN: not ptoas --pto-arch=a1 --pto-level=level3 %s -o /dev/null 2>&1 | FileCheck %s
+// Source-only compiler fixture; no device correctness claim.
+!data = !pto.tile_buf<vec, 8x128xf32, valid=8x128, blayout=row_major, slayout=none_box, fractal=512, pad=0>
+!mask = !pto.tile_buf<vec, 8x32xui8, valid=8x16, blayout=row_major, slayout=none_box, fractal=512, pad=0>
+!tmp = !pto.tile_buf<vec, 1x16xi32, valid=1x16, blayout=row_major, slayout=none_box, fractal=512, pad=0>
+
+module attributes {pto.target_arch = "a1"} {
+  func.func @mask034_bad_mask_unknown_use() attributes {pto.entry, pto.kernel_kind = #pto.kernel_kind<cube>} {
+    %zero = arith.constant 0 : i64
+    %scratch_address = arith.constant 49152 : i64
+    %mask_address = arith.constant 32768 : i64
+    %dst_address = arith.constant 65536 : i64
+    %scalar = arith.constant 0.000000e+00 : f32
+    %a = pto.alloc_tile addr = %zero : !data
+    %b_address = arith.constant 16384 : i64
+    %b = pto.alloc_tile addr = %b_address : !data
+    %mask = pto.alloc_tile addr = %mask_address : !mask
+    %scratch = pto.alloc_tile addr = %scratch_address : !tmp
+    %dst = pto.alloc_tile addr = %dst_address : !data
+    "pto.tcmps"(%a, %scalar, %mask) {cmpMode = #pto<cmp lt> } : (!data, f32, !mask) -> ()
+    "pto.tsel"(%mask, %a, %b, %scratch, %dst) : (!mask, !data, !data, !tmp, !data) -> ()
+    pto.tmov ins(%mask : !mask) outs(%mask : !mask)
+    return
+  }
+}
+
+// CHECK: A1 packed UINT8 mask requires one dominating cmps producer and sel-only reads.

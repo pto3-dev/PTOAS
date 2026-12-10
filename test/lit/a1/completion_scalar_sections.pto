@@ -1,0 +1,33 @@
+// RUN: ptoas --pto-arch=a1 --pto-level=level3 --enable-insert-sync --ptoas-a1-completion-metadata=%t.json %s -o %t.cpp
+// RUN: FileCheck %s < %t.cpp
+// RUN: python3 -c "import json; d=json.load(open(r'%t.json')); assert set(d['entries'])=={'vec_case','cube_case'}; assert all(e['all_successful_returns'] and e['all_participating_cores'] for e in d['entries'].values())"
+module attributes {pto.target_arch = "a1"} {
+  func.func @vec_case(%dst: !pto.ptr<i32>) attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {
+    %zero = arith.constant 0 : index
+    %one = arith.constant 1 : i32
+    pto.section.vector {
+      pto.store %one, %dst[%zero] : !pto.ptr<i32>, i32
+    }
+    return
+  }
+  func.func @cube_case(%dst: !pto.ptr<i32>) attributes {pto.kernel_kind = #pto.kernel_kind<cube>} {
+    %zero = arith.constant 0 : index
+    %one = arith.constant 1 : i32
+    pto.section.cube {
+      pto.store %one, %dst[%zero] : !pto.ptr<i32>, i32
+    }
+    return
+  }
+}
+// CHECK-LABEL: vec_case(
+// CHECK: #if defined(__DAV_VEC__)
+// CHECK: dcci((__gm__ void*)0, cache_line_t::ENTIRE_DATA_CACHE);
+// CHECK: #endif // __DAV_VEC__
+// CHECK: PTOAS__A1_COMPLETE_CACHE();
+// CHECK: return;
+// CHECK-LABEL: cube_case(
+// CHECK: #if defined(__DAV_CUBE__)
+// CHECK: dcci((__gm__ void*)0, cache_line_t::ENTIRE_DATA_CACHE);
+// CHECK: #endif // __DAV_CUBE__
+// CHECK: PTOAS__A1_COMPLETE_CACHE();
+// CHECK: return;

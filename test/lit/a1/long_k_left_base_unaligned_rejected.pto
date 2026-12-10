@@ -1,0 +1,54 @@
+// Copyright (c) PyPTO Contributors.
+// SPDX-License-Identifier: LicenseRef-CANN-Open-Software-License-Agreement-2.0
+// RUN: sed -n '1,/BEGIN_GENERATED_CASES$/p' %s | not ptoas --pto-arch=a1 --pto-level=level3 -o - 2>&1 | FileCheck %s
+!mi = !pto.tile_buf<mat, 16x1024xf16, valid=4x1024, blayout=row_major, slayout=row_major, fractal=512>
+!mw = !pto.tile_buf<mat, 1024x16xf16, blayout=row_major, slayout=row_major, fractal=512>
+!l = !pto.tile_buf<left, 16x1024xf16, valid=4x1024, blayout=row_major, slayout=row_major, fractal=512, compact=1>
+!r = !pto.tile_buf<right, 1024x16xf16, blayout=row_major, slayout=col_major, fractal=512>
+!a = !pto.tile_buf<acc, 16x16xf32, valid=4x16, blayout=col_major, slayout=row_major, fractal=1024, compact=1>
+!v = !pto.tile_buf<vec, 16x16xf32, valid=4x16>
+module attributes {pto.target_arch = "a1"} {
+  func.func @long_k_left_base_unaligned_rejected() attributes {pto.entry} {
+    %z = arith.constant 0 : index
+    %one = arith.constant 1 : index
+    %m = arith.constant 4 : index
+    %n = arith.constant 16 : index
+    %k = arith.constant 1024 : index
+    %fullk = arith.constant 2048 : index
+    %fulln = arith.constant 128 : index
+    %addr0 = arith.constant 0 : i64
+    %badaddr = arith.constant 1 : i64
+    %addr32768 = arith.constant 32768 : i64
+    %addr65536 = arith.constant 65536 : i64
+    %l = pto.alloc_tile addr = %badaddr : !l
+    return
+  }
+}
+// CHECK-NOT: expected integer
+// CHECK: 'pto.alloc_tile' op addr must be aligned to 512 bytes for local tile memory space, got 1
+// CHECK-NOT: expected integer
+
+// BEGIN_GENERATED_CASES
+// RUN: sed -n '/BEGIN_G_LEFT_BASE_UNALIGNED$/,/END_G_LEFT_BASE_UNALIGNED$/p' %s | not ptoas --pto-arch=a1 --pto-level=level3 -o - 2>&1 | FileCheck %s --check-prefix=G_LEFT_BASE_UNALIGNED
+// BEGIN_G_LEFT_BASE_UNALIGNED
+!gm = !pto.tile_buf<loc=mat, dtype=f16, rows=1024, cols=16, v_row=?, v_col=?, blayout=col_major, slayout=row_major, fractal=512, pad=0>
+!gr = !pto.tile_buf<loc=right, dtype=f16, rows=1024, cols=16, v_row=?, v_col=?, blayout=row_major, slayout=col_major, fractal=512, pad=0>
+module attributes {pto.target_arch = "a1"} {
+  func.func @generated_reject_left_base_unaligned(%unknown: index) attributes {pto.entry} {
+    %addr = arith.constant 0 : i64
+    %zero = arith.constant 0 : index
+    %k = arith.constant 1024 : index
+    %n = arith.constant 16 : index
+    %tail = arith.constant 4 : index
+    %shortk = arith.constant 1023 : index
+    %shortn = arith.constant 8 : index
+    %m = pto.alloc_tile addr = %addr valid_row = %k valid_col = %n : !gm
+    %r = pto.alloc_tile addr = %addr valid_row = %k valid_col = %unknown : !gr
+    pto.textract ins(%m, %zero, %zero : !gm, index, index) outs(%r : !gr)
+    return
+  }
+}
+// END_G_LEFT_BASE_UNALIGNED
+// G_LEFT_BASE_UNALIGNED-NOT: expected integer
+// G_LEFT_BASE_UNALIGNED: 'pto.textract' op A1 Mat extract requires matching full ZZ Left or ZN Right.
+// G_LEFT_BASE_UNALIGNED-NOT: expected integer

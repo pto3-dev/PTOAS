@@ -1,0 +1,58 @@
+// Copyright (c) PyPTO Contributors.
+// SPDX-License-Identifier: LicenseRef-CANN-Open-Software-License-Agreement-2.0
+// RUN: not ptoas --pto-arch=a1 --pto-level=level3 %s -o - 2>&1 | FileCheck %s
+// Compiler admission/codegen fixture only; not a numerical hardware test.
+!ma = !pto.tile_buf<mat, 16x32xi8, blayout=row_major, slayout=row_major, fractal=512>
+!mb = !pto.tile_buf<mat, 32x128xi8, blayout=row_major, slayout=col_major, fractal=512>
+!lhs = !pto.tile_buf<left, 16x32xi8, blayout=col_major, slayout=row_major, fractal=512>
+!rhs = !pto.tile_buf<right, 32x128xi8, blayout=row_major, slayout=col_major, fractal=512>
+!acc = !pto.tile_buf<acc, 16x128xi32, valid=16x128, blayout=col_major, slayout=row_major, fractal=1024>
+!words = !pto.tile_buf<vec, 1x128xi64, valid=1x128, blayout=row_major, slayout=none_box, fractal=512>
+!scales = !pto.tile_buf<vec, 1x128xi64, valid=1x128, blayout=row_major, slayout=none_box, fractal=512>
+!packed = !pto.tile_buf<vec, 16x128xf16, valid=16x128, blayout=col_major, slayout=row_major, fractal=512>
+!row = !pto.tile_buf<vec, 1x128xf16, valid=1x128, blayout=row_major, slayout=none_box, fractal=512>
+module attributes {pto.target_arch = "a1"} {
+  func.func @channel033_lane16(%x: !pto.ptr<i8>, %w: !pto.ptr<i8>, %s: !pto.ptr<i64>, %y: !pto.ptr<f16>) attributes {pto.entry, pto.kernel_kind = #pto.kernel_kind<cube>} {
+    %z = arith.constant 0 : index
+    %one = arith.constant 1 : index
+    %m = arith.constant 16 : index
+    %k = arith.constant 32 : index
+    %n = arith.constant 128 : index
+    %ns = arith.constant 128 : index
+    %column = arith.constant 0 : index
+    %lane_constant = arith.constant 16 : index
+    %base0 = arith.constant 0 : i64
+    %baseB = arith.constant 32768 : i64
+    %baseScale = arith.constant 0 : i64
+    %basePacked = arith.constant 4096 : i64
+    %baseRow = arith.constant 32768 : i64
+    %a = pto.alloc_tile addr = %base0 : !ma
+    %b = pto.alloc_tile addr = %baseB : !mb
+    %l = pto.alloc_tile addr = %base0 : !lhs
+    %r = pto.alloc_tile addr = %base0 : !rhs
+    %c = pto.alloc_tile addr = %base0 : !acc
+    %words = pto.alloc_tile addr = %baseScale : !words
+    %packed = pto.alloc_tile addr = %basePacked : !packed
+    %active = pto.alloc_tile addr = %baseRow : !row
+    %input = pto.make_tensor_view %x, shape = [%m, %k], strides = [%k, %one] : !pto.tensor_view<?x?xi8>
+    %weight = pto.make_tensor_view %w, shape = [%k, %n], strides = [%one, %k] {layout = #pto.layout<dn>} : !pto.tensor_view<?x?xi8>
+    %table = pto.make_tensor_view %s, shape = [%one, %ns], strides = [%ns, %one] : !pto.tensor_view<?x?xi64>
+    %output = pto.make_tensor_view %y, shape = [%m, %n], strides = [%n, %one] : !pto.tensor_view<?x?xf16>
+    %ap = pto.partition_view %input, offsets = [%z, %z], sizes = [%m, %k] : !pto.tensor_view<?x?xi8> -> !pto.partition_tensor_view<16x32xi8>
+    %bp = pto.partition_view %weight, offsets = [%z, %z], sizes = [%k, %n] : !pto.tensor_view<?x?xi8> -> !pto.partition_tensor_view<32x128xi8>
+    %sp = pto.partition_view %table, offsets = [%z, %z], sizes = [%one, %ns] : !pto.tensor_view<?x?xi64> -> !pto.partition_tensor_view<1x128xi64>
+    pto.tload ins(%ap : !pto.partition_tensor_view<16x32xi8>) outs(%a : !ma)
+    pto.tload ins(%bp : !pto.partition_tensor_view<32x128xi8>) outs(%b : !mb)
+    pto.tload ins(%sp : !pto.partition_tensor_view<1x128xi64>) outs(%words : !words)
+    pto.tmov ins(%a : !ma) outs(%l : !lhs)
+    pto.tmov ins(%b : !mb) outs(%r : !rhs)
+    pto.tmatmul ins(%l, %r : !lhs, !rhs) outs(%c : !acc)
+    pto.tdequant.channel ins(%c, %words : !acc, !words) outs(%packed : !packed)
+    pto.textract ins(%packed, %lane_constant, %column : !packed, index, index) outs(%active : !row)
+    %out = pto.partition_view %output, offsets = [%z, %z], sizes = [%one, %n] : !pto.tensor_view<?x?xf16> -> !pto.partition_tensor_view<1x128xf16>
+    pto.tstore ins(%active : !row) outs(%out : !pto.partition_tensor_view<1x128xf16>)
+    return
+  }
+}
+
+// CHECK: A1 raw NZ row extraction requires lane0..15 and column0.

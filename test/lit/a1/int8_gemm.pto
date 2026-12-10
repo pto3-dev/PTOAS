@@ -1,0 +1,51 @@
+// Copyright (c) 2026 Huawei Technologies Co., Ltd.
+// This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+// CANN Open Software License Agreement Version 2.0 (the "License").
+// Please refer to the License for details. You may not use this file except in compliance with the License.
+// THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+// INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+// See LICENSE in the root of the software repository for the full text of the License.
+
+// RUN: ptoas --pto-arch=a1 %s -o - | FileCheck %s
+!ma = !pto.tile_buf<mat, 16x32xi8, blayout=row_major, slayout=row_major, fractal=512>
+!mb = !pto.tile_buf<mat, 32x16xi8, blayout=row_major, slayout=col_major, fractal=512>
+!a = !pto.tile_buf<left, 16x32xi8, blayout=col_major, slayout=row_major, fractal=512>
+!b = !pto.tile_buf<right, 32x16xi8, blayout=row_major, slayout=col_major, fractal=512>
+!c = !pto.tile_buf<acc, 16x16xi32, blayout=col_major, slayout=row_major, fractal=1024>
+!v = !pto.tile_buf<vec, 16x16xi32>
+module attributes {pto.target_arch = "a1"} {
+  func.func @a1_int8_gemm(%out: !pto.ptr<i32>, %lhs: !pto.ptr<i8>, %rhs: !pto.ptr<i8>) attributes {pto.entry} {
+    %zero = arith.constant 0 : index
+    %one = arith.constant 1 : index
+    %m = arith.constant 16 : index
+    %k = arith.constant 32 : index
+    %av = pto.make_tensor_view %lhs, shape = [%m, %k], strides = [%k, %one] : !pto.tensor_view<?x?xi8>
+    %bv = pto.make_tensor_view %rhs, shape = [%k, %m], strides = [%one, %k] {layout = #pto.layout<dn>} : !pto.tensor_view<?x?xi8>
+    %cv = pto.make_tensor_view %out, shape = [%m, %m], strides = [%m, %one] : !pto.tensor_view<?x?xi32>
+    %ap = pto.partition_view %av, offsets = [%zero, %zero], sizes = [%m, %k] : !pto.tensor_view<?x?xi8> -> !pto.partition_tensor_view<16x32xi8>
+    %bp = pto.partition_view %bv, offsets = [%zero, %zero], sizes = [%k, %m] : !pto.tensor_view<?x?xi8> -> !pto.partition_tensor_view<32x16xi8>
+    %cp = pto.partition_view %cv, offsets = [%zero, %zero], sizes = [%m, %m] : !pto.tensor_view<?x?xi32> -> !pto.partition_tensor_view<16x16xi32>
+    %ma = pto.alloc_tile : !ma
+    %mb = pto.alloc_tile : !mb
+    %a = pto.alloc_tile : !a
+    %b = pto.alloc_tile : !b
+    %c = pto.alloc_tile : !c
+    %v = pto.alloc_tile : !v
+    pto.tload ins(%ap : !pto.partition_tensor_view<16x32xi8>) outs(%ma : !ma)
+    pto.tload ins(%bp : !pto.partition_tensor_view<32x16xi8>) outs(%mb : !mb)
+    pto.tmov ins(%ma : !ma) outs(%a : !a)
+    pto.tmov ins(%mb : !mb) outs(%b : !b)
+    pto.tmatmul ins(%a, %b : !a, !b) outs(%c : !c)
+    pto.tmatmul.acc ins(%c, %a, %b : !c, !a, !b) outs(%c : !c)
+    pto.tmov ins(%c : !c) outs(%v : !v) {accToVecMode = #pto.acc_to_vec_mode<single_mode_vec0>}
+    pto.tstore ins(%v : !v) outs(%cp : !pto.partition_tensor_view<16x16xi32>)
+    return
+  }
+}
+// CHECK: a1_int8_gemm(
+// CHECK: int8_t
+// CHECK: int32_t
+// CHECK: TMATMUL(
+// CHECK: TMATMUL_ACC(
+// CHECK: AccToVecMode::SingleModeVec0
+// CHECK-NOT: PIPE_FIX

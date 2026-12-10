@@ -1,0 +1,12 @@
+// Copyright (c) PyPTO Contributors.
+// SPDX-License-Identifier: LicenseRef-CANN-Open-Software-License-Agreement-2.0
+// RUN: not ptoas --pto-arch=a1 --pto-level=level3 %s -o - 2>&1 | FileCheck %s
+!bad = !pto.tile_buf<vec, 16x128xf32, valid=16x128, blayout=col_major, slayout=row_major, fractal=1024>
+module attributes {pto.target_arch = "a1"} {
+  func.func @raw_i32_wide_float_rejected() attributes {pto.entry} {
+    %z = arith.constant 0 : i64
+    %storage = pto.alloc_tile addr = %z : !bad
+    return
+  }
+}
+// CHECK: A1 vector lowering requires static valid rows and full valid columns.

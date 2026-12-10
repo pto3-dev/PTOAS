@@ -1,0 +1,17 @@
+// Copyright (c) PyPTO Contributors.
+// SPDX-License-Identifier: LicenseRef-CANN-Open-Software-License-Agreement-2.0
+// RUN: not ptoas --pto-arch=a1 --pto-level=level3 %s -o /dev/null 2>&1 | FileCheck %s
+// Structural transfer fixture; uninitialized tile contents are never numerical evidence.
+!src = !pto.tile_buf<vec, 16x128xf32, valid=16x128, blayout=row_major, slayout=none_box, fractal=512>
+!dst = !pto.tile_buf<mat, 16x128xf32, valid=16x128, blayout=row_major, slayout=row_major, fractal=512>
+module attributes {pto.target_arch = "a1"} {
+  func.func @move034_vec_mat_reject_f32() attributes {pto.kernel_kind = #pto.kernel_kind<cube>} {
+    %zero = arith.constant 0 : i64
+    %ub = arith.constant 0 : i64
+    %src = pto.alloc_tile addr = %ub : !src
+    %dst = pto.alloc_tile addr = %zero : !dst
+    pto.tmov ins(%src : !src) outs(%dst : !dst)
+    return
+  }
+}
+// CHECK: expects a supported tmov address-space pair

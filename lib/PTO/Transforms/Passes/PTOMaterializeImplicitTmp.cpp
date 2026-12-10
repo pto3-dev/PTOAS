@@ -895,12 +895,12 @@ static bool isA1MatTailForTmp(pto::TFillPadOp op) {
                       : pto::AddressSpaceAttr{};
     return space && space.getAddressSpace() == pto::AddressSpace::MAT &&
         type.getElementType().isF16() && type.getShape().size() == 2 &&
-        type.getShape()[0] == 128 && type.getShape()[1] == 128 &&
+        (type.getShape()[0] == 64 || type.getShape()[0] == 128) && type.getShape()[1] == 128 &&
         type.getBLayoutValueI32() == static_cast<int32_t>(pto::BLayout::ColMajor) &&
         type.getSLayoutValueI32() == static_cast<int32_t>(pto::SLayout::RowMajor) &&
         type.getSFractalSizeI32() == 512 && type.getCompactModeI32() == 0;
   };
-  return storage(src) && storage(dst) && src.getValidShape().size() == 2 &&
+  return storage(src) && storage(dst) && src.getShape() == dst.getShape() && src.getValidShape().size() == 2 &&
       ShapedType::isDynamic(src.getValidShape()[0]) && ShapedType::isDynamic(src.getValidShape()[1]) &&
       src.getPadValueI32() == static_cast<int32_t>(pto::PadValue::Null) &&
       dst.getPadValueI32() == static_cast<int32_t>(pto::PadValue::Zero);

@@ -32,6 +32,12 @@ struct PTOFenceToEmitC : public OpConversionPattern<FenceOp> {
       return rewriter.notifyMatchFailure(op, "unsupported fence scope");
     }
 
+    if (getTargetArch(op.getOperation()) == PTOArch::A1) {
+      rewriter.replaceOpWithNewOp<emitc::CallOpaqueOp>(
+          op, TypeRange{}, "pto::A1GmFence", ArrayAttr{}, ArrayAttr{}, ValueRange{});
+      return success();
+    }
+
     if (isInVectorKernel(op)) {
       emitPipeBarrier(rewriter, op.getLoc(), "PIPE_ALL");
     } else {

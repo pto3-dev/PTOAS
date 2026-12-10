@@ -1,0 +1,29 @@
+// Copyright (c) PyPTO Contributors.
+// SPDX-License-Identifier: LicenseRef-CANN-Open-Software-License-Agreement-2.0
+// RUN: not ptoas --pto-arch=a1 --pto-level=level3 %s -o - 2>&1 | FileCheck %s
+!mi = !pto.tile_buf<mat, 16x1024xf16, valid=4x1024, blayout=row_major, slayout=row_major, fractal=512>
+!mw = !pto.tile_buf<mat, 1024x16xf16, blayout=row_major, slayout=row_major, fractal=512>
+!l = !pto.tile_buf<left, 16x1024xf16, valid=4x1024, blayout=row_major, slayout=row_major, fractal=512, compact=1>
+!r = !pto.tile_buf<right, 1024x16xf16, blayout=row_major, slayout=col_major, fractal=512>
+!a = !pto.tile_buf<acc, 16x16xf32, valid=4x16, blayout=col_major, slayout=row_major, fractal=1024, compact=1>
+!v = !pto.tile_buf<vec, 16x16xf32, valid=4x16>
+module attributes {pto.target_arch = "a1"} {
+  func.func @long_k_left_capacity_rejected() attributes {pto.entry} {
+    %z = arith.constant 0 : index
+    %one = arith.constant 1 : index
+    %m = arith.constant 4 : index
+    %n = arith.constant 16 : index
+    %k = arith.constant 1024 : index
+    %fullk = arith.constant 2048 : index
+    %fulln = arith.constant 128 : index
+    %addr0 = arith.constant 0 : i64
+    %badaddr = arith.constant 1 : i64
+    %addr32768 = arith.constant 32768 : i64
+    %addr65536 = arith.constant 65536 : i64
+    %l = pto.alloc_tile addr = %addr65536 : !l
+    return
+  }
+}
+// CHECK-NOT: expected integer
+// CHECK: A1 matrix tile address must be static, aligned and within its memory budget.
+// CHECK-NOT: expected integer

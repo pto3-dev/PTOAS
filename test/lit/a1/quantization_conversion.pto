@@ -1,0 +1,37 @@
+// Copyright (c) 2026 Huawei Technologies Co., Ltd.
+// This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+// CANN Open Software License Agreement Version 2.0 (the "License").
+// Please refer to the License for details. You may not use this file except in compliance with the License.
+// THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+// INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+// See LICENSE in the root of the software repository for the full text of the License.
+
+// RUN: ptoas --pto-arch=a1 --pto-level=level3 %s -o - | FileCheck %s
+module attributes {pto.target_arch = "a1"} {
+  func.func @a1_quantization() {
+    %a = arith.constant 0 : i64
+    %b = arith.constant 128 : i64
+    %c = arith.constant 256 : i64
+    %d = arith.constant 384 : i64
+    %e = arith.constant 448 : i64
+    %src = pto.alloc_tile addr = %a : !pto.tile_buf<vec, 1x32xf32>
+    %integers = pto.alloc_tile addr = %b : !pto.tile_buf<vec, 1x32xi32>
+    %floats = pto.alloc_tile addr = %c : !pto.tile_buf<vec, 1x32xf32>
+    %halves = pto.alloc_tile addr = %d : !pto.tile_buf<vec, 1x32xf16>
+    %bytes = pto.alloc_tile addr = %e : !pto.tile_buf<vec, 1x32xi8>
+    pto.tcvt ins(%src {rmode = #pto<round_mode RINT>, satmode = #pto<saturation_mode OFF>} : !pto.tile_buf<vec, 1x32xf32>) outs(%integers : !pto.tile_buf<vec, 1x32xi32>)
+    pto.tcvt ins(%integers {rmode = #pto<round_mode NONE>, satmode = #pto<saturation_mode OFF>} : !pto.tile_buf<vec, 1x32xi32>) outs(%floats : !pto.tile_buf<vec, 1x32xf32>)
+    pto.tcvt ins(%floats {rmode = #pto<round_mode NONE>, satmode = #pto<saturation_mode OFF>} : !pto.tile_buf<vec, 1x32xf32>) outs(%halves : !pto.tile_buf<vec, 1x32xf16>)
+    pto.tcvt ins(%halves {rmode = #pto<round_mode TRUNC>, satmode = #pto<saturation_mode OFF>} : !pto.tile_buf<vec, 1x32xf16>) outs(%bytes : !pto.tile_buf<vec, 1x32xi8>)
+    return
+  }
+}
+// CHECK: a1_quantization(
+// CHECK: RoundMode::CAST_RINT
+// CHECK: TCVT(
+// CHECK: RoundMode::CAST_NONE
+// CHECK: TCVT(
+// CHECK: RoundMode::CAST_NONE
+// CHECK: TCVT(
+// CHECK: RoundMode::CAST_TRUNC
+// CHECK: TCVT(

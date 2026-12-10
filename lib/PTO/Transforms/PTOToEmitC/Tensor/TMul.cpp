@@ -57,6 +57,29 @@ struct PTOMulsToEmitC : public OpConversionPattern<pto::TMulSOp> {
   }
 };
 
+struct PTOTMulAccToEmitC : public OpConversionPattern<pto::TMulAccOp> {
+  using OpConversionPattern<pto::TMulAccOp>::OpConversionPattern;
+
+  LogicalResult matchAndRewrite(pto::TMulAccOp op, OpAdaptor adaptor,
+                                ConversionPatternRewriter &rewriter) const override {
+    auto loc = op.getLoc();
+    auto tile = cast<TileBufType>(op.getDst().getType());
+    if (tile.getValidShape() != tile.getShape())
+      return op.emitOpError("requires statically resolved full tile extents on A1");
+    Value lhs = adaptor.getLhs();
+    Value dst = adaptor.getDst();
+    Value rhs = adaptor.getRhs();
+
+    rewriter.create<emitc::CallOpaqueOp>(
+        loc, TypeRange{}, "A1MulAccFP32",
+        /*args=*/ArrayAttr{}, /*templateArgs=*/ArrayAttr{},
+        /*operands=*/ValueRange{dst, lhs, rhs});
+
+    rewriter.eraseOp(op);
+    return success();
+  }
+};
+
 struct PTOTAxpyToEmitC : public OpConversionPattern<pto::TAxpyOp> {
   using OpConversionPattern<pto::TAxpyOp>::OpConversionPattern;
 
@@ -78,9 +101,11 @@ struct PTOTAxpyToEmitC : public OpConversionPattern<pto::TAxpyOp> {
 };
 
 void populateTensorTMulPatterns(RewritePatternSet &patterns,
-                        TypeConverter &typeConverter, MLIRContext *ctx) {
+                        TypeConverter &typeConverter, MLIRContext *ctx, PTOArch targetArch) {
   patterns.add<PTOMulsToEmitC>(typeConverter, ctx);
   patterns.add<PTOMulToEmitC>(typeConverter, ctx);
+  if (targetArch == PTOArch::A1)
+    patterns.add<PTOTMulAccToEmitC>(typeConverter, ctx);
   patterns.add<PTOTAxpyToEmitC>(typeConverter, ctx);
 }
 

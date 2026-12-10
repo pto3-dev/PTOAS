@@ -1201,7 +1201,7 @@ bool isA1MatZeroTailStorage(TileBufType tile)
 {
     const auto space = tile ? dyn_cast_or_null<AddressSpaceAttr>(tile.getMemorySpace()) : AddressSpaceAttr{};
     return space && space.getAddressSpace() == AddressSpace::MAT && tile.getElementType().isF16() &&
-        tile.getShape().size() == 2 && tile.getShape()[0] == 128 && tile.getShape()[1] == 128 &&
+        tile.getShape().size() == 2 && (tile.getShape()[0] == 64 || tile.getShape()[0] == 128) && tile.getShape()[1] == 128 &&
         tile.getBLayoutValueI32() == static_cast<int32_t>(BLayout::ColMajor) &&
         tile.getSLayoutValueI32() == static_cast<int32_t>(SLayout::RowMajor) &&
         tile.getSFractalSizeI32() == 512 && tile.getCompactModeI32() == 0;
@@ -1230,7 +1230,7 @@ public:
             if (!unprovedCall) unprovedCall = firstCall;
             return;
           }
-          llvm::DenseMap<Block*, std::map<int64_t, Value>> parents;
+          llvm::DenseMap<Block*, std::map<std::pair<int64_t, int64_t>, Value>> parents;
           function.walk([&](AllocTileOp alloc) {
             auto type = dyn_cast<TileBufType>(alloc.getResult().getType());
             if (!isA1MatZeroTailStorage(type) || type.getValidShape() != type.getShape() ||
@@ -1238,8 +1238,8 @@ public:
             const int64_t address = constantInt(alloc.getAddr()).value_or(-1);
             const auto spec = getA1MemorySpec(AddressSpace::MAT);
             if (address < 0 || address % spec.alignmentBytes ||
-                static_cast<uint64_t>(address) > spec.capacityBytes - 32768) return;
-            parents[alloc->getBlock()].try_emplace(address, alloc.getResult());
+                static_cast<uint64_t>(address) > spec.capacityBytes - type.getShape()[0] * 128 * sizeof(uint16_t)) return;
+            parents[alloc->getBlock()].try_emplace(std::make_pair(address, type.getShape()[0]), alloc.getResult());
           });
           const auto scratch = safeScratch(function);
           function.walk([&](AllocTileOp alloc) { qualify(alloc, parents, scratch); });
@@ -1366,7 +1366,7 @@ private:
     llvm::DenseMap<Operation*, Value> setters;
     llvm::DenseMap<Operation*, Value> fills;
 
-    void qualify(AllocTileOp alloc, const llvm::DenseMap<Block*, std::map<int64_t, Value>>& parents,
+    void qualify(AllocTileOp alloc, const llvm::DenseMap<Block*, std::map<std::pair<int64_t, int64_t>, Value>>& parents,
                  const llvm::DenseSet<Value>& safeScratchValues)
     {
         const Value source = alloc.getResult();
@@ -1375,7 +1375,7 @@ private:
             !ShapedType::isDynamic(type.getValidShape()[0]) ||
             !ShapedType::isDynamic(type.getValidShape()[1]) ||
             type.getPadValueI32() != static_cast<int32_t>(PadValue::Null) ||
-            constantInt(alloc.getValidRow()).value_or(-1) != 128 ||
+            constantInt(alloc.getValidRow()).value_or(-1) != type.getShape()[0] ||
             constantInt(alloc.getValidCol()).value_or(-1) != 128) return;
         SetValidShapeOp update;
         TFillPadOp padding;
@@ -1394,7 +1394,7 @@ private:
             !update->isBeforeInBlock(padding.getOperation()) ||
             constantInt(update.getValidCol()).value_or(-1) != 128) return;
         const auto rows = guardedIndexRange(update.getValidRow(), update.getOperation());
-        if (!rows || rows->first < 0 || rows->last > 128) return;
+        if (!rows || rows->first < 0 || rows->last > type.getShape()[0]) return;
         // Scratch is a dedicated normal allocation; no view/address inference.
         Value tmp = padding.getTmp();
         auto tmpAlloc = tmp ? tmp.getDefiningOp<AllocTileOp>() : AllocTileOp{};
@@ -1411,17 +1411,18 @@ private:
             return;
         auto destination = padding.getDst().getDefiningOp<AllocTileOp>();
         const auto target = dyn_cast<TileBufType>(padding.getDst().getType());
-        if (!destination || !isA1MatZeroTailStorage(target) || target.getValidShape() != target.getShape() ||
+        if (!destination || !isA1MatZeroTailStorage(target) || target.getShape() != type.getShape() ||
+            target.getValidShape() != target.getShape() ||
             target.getPadValueI32() != static_cast<int32_t>(PadValue::Zero) ||
             (padding.getPadValueAttr() && padding.getPadValueAttr().getValue() != PadValue::Zero)) return;
         const int64_t address = constantInt(alloc.getAddr()).value_or(-1);
         const int64_t targetAddress = constantInt(destination.getAddr()).value_or(-1);
         const auto spec = getA1MemorySpec(AddressSpace::MAT);
         if (address < 0 || address != targetAddress || address % spec.alignmentBytes ||
-            static_cast<uint64_t>(address) > spec.capacityBytes - 32768) return;
+            static_cast<uint64_t>(address) > spec.capacityBytes - type.getShape()[0] * 128 * sizeof(uint16_t)) return;
         auto block = parents.find(alloc->getBlock());
         if (block == parents.end()) return;
-        auto parent = block->second.find(address);
+        auto parent = block->second.find({address, type.getShape()[0]});
         if (parent == block->second.end()) return;
         Operation* owner = parent->second.getDefiningOp();
         if (owner->getBlock() != alloc->getBlock() || !owner->isBeforeInBlock(alloc.getOperation())) return;
@@ -1570,14 +1571,14 @@ LogicalResult validateTile(Operation* op, TileBufType tile, A1IndexStorageCache&
     const unsigned elementBytes = vectorElementBytes(tile.getElementType());
     if ((packedColumn ? shape[0] : shape[1]) % (32 / elementBytes) ||
         shape[0] > static_cast<int64_t>(kA1UBCapacityBytes / elementBytes) / shape[1])
-        return op->emitError("A1 vector tile must have 32-byte-aligned rows and fit the 128 KiB UB budget.");
+        return op->emitError("A1 vector tile must have 32-byte-aligned rows and fit the 160 KiB UB budget.");
     if (auto alloc = dyn_cast<AllocTileOp>(op)) {
         if (alloc.getAddr()) {
             auto addr = constantInt(alloc.getAddr());
             uint64_t bytes = static_cast<uint64_t>(shape[0] * shape[1]) * elementBytes;
             if ((!addr || *addr < 0 || *addr % 32 ||
                  static_cast<uint64_t>(*addr) > kA1UBCapacityBytes - bytes) && !vecRows.rowAlias(alloc))
-                return op->emitError("A1 tile address must be static, aligned, and within the 128 KiB UB budget.");
+                return op->emitError("A1 tile address must be static, aligned, and within the 160 KiB UB budget.");
         }
     }
     return success();
@@ -2001,13 +2002,29 @@ LogicalResult mlir::pto::validateA1Capabilities(ModuleOp module)
         if (op->getName().getDialectNamespace() == "pto" &&
             !isa<
                 AddPtrOp, MakeTensorViewOp, PartitionViewOp, AllocTileOp, TLoadOp, TStoreOp, TAddOp, TSubOp, TMulOp, TMaxOp, TMinOp,
-                TDivOp, TExpOp, TAddSOp, TMulSOp, TAbsOp, TSqrtOp, TExpandsOp, TRowExpandOp, TRowExpandMulOp, TRowExpandSubOp, TColExpandOp, TRowSumOp,
+                TDivOp, TExpOp, TAddSOp, TMulSOp, TAxpyOp, TMulAccOp, TAbsOp, TSqrtOp, TExpandsOp, TRowExpandOp, TRowExpandMulOp, TRowExpandSubOp, TColExpandOp, TColExpandMulOp, TRowSumOp,
                 TRowMaxOp, TRowArgMaxOp, TColSumOp, TColMaxOp, TMovOp, TInsertOp, TMatmulOp, TMatmulAccOp, TCvtOp, SectionCubeOp,
-                SectionVectorOp, SetFlagOp, WaitFlagOp, BarrierOp, FenceBarrierAllOp, GetBlockIdxOp, GetBlockNumOp,
+                SectionVectorOp, SetFlagOp, WaitFlagOp, BarrierOp, FenceBarrierAllOp, CmoCacheInvalidOp, TNotifyOp, TWaitOp, GetBlockIdxOp, GetBlockNumOp,
                 SubViewOp, TReshapeOp, TGetValOp, TSetValOp, PTOLoadOp, PTOStoreOp, TExtractOp, TDequantChannelOp,
                 TCmpSOp, TSelOp, TFillPadOp>(op) &&
             !(isa<SetValidShapeOp>(op) && matTail.setter(cast<SetValidShapeOp>(op))))
             return reject("operation is not yet supported by the A1 EmitC profile.");
+        if (isa<TNotifyOp, TWaitOp>(op)) {
+            Value signal;
+            if (auto notify = dyn_cast<TNotifyOp>(op)) {
+                if (notify.getNotifyOp() != NotifyOp::Set)
+                    return reject("A1 mailbox notifications require Set.");
+                signal = notify.getSignal();
+            } else {
+                auto wait = cast<TWaitOp>(op);
+                if (wait.getCmp() != WaitCmp::EQ)
+                    return reject("A1 mailbox waits require EQ.");
+                signal = wait.getSignal();
+            }
+            const auto view = dyn_cast<PartitionTensorViewType>(signal.getType());
+            if (!view || !view.getElementType().isInteger(32) || view.getShape() != ArrayRef<int64_t>({1, 1}))
+                return reject("A1 mailboxes require a 1x1 INT32 signal partition.");
+        }
         if (auto update = dyn_cast<SetValidShapeOp>(op))
             if (!matTail.setter(update))
                 return reject("A1 Mat zero-tail metadata requires one bounded dominating setter and exact in-place fill.");
@@ -2015,7 +2032,7 @@ LogicalResult mlir::pto::validateA1Capabilities(ModuleOp module)
             const auto source = dyn_cast<TileBufType>(fill.getSrc().getType());
             const auto space = source ? dyn_cast_or_null<AddressSpaceAttr>(source.getMemorySpace()) : AddressSpaceAttr{};
             if (space && space.getAddressSpace() == AddressSpace::MAT && !matTail.fill(fill))
-                return reject("A1 Mat zero-tail fill requires complete NZ128x128 storage, a bounded setter and exact alias.");
+                return reject("A1 Mat zero-tail fill requires complete NZ64x128 or NZ128x128 storage, a bounded setter and exact alias.");
         }
         if (auto view = dyn_cast<SubViewOp>(op))
             if (!rowProof.subview(view) && !vecRows.subview(view))
@@ -2071,8 +2088,9 @@ LogicalResult mlir::pto::validateA1Capabilities(ModuleOp module)
                         return WalkResult::interrupt();
         if (auto load = dyn_cast<PTOLoadOp>(op)) {
             Type type = load.getValue().getType();
-            if (!type.isF16() && !type.isF32() && !type.isInteger(32))
-                return reject("A1 scalar loads support INT32, FP32 and FP16 only.");
+            // CommContext rank and window pointers are read as aligned 64-bit GM words.
+            if (!type.isF16() && !type.isF32() && !type.isInteger(32) && !type.isInteger(64))
+                return reject("A1 scalar loads require FP16, FP32, INT32 or INT64.");
         }
         if (auto partition = dyn_cast<PartitionViewOp>(op)) {
             const auto type = cast<PartitionTensorViewType>(partition.getResult().getType());
@@ -2121,6 +2139,14 @@ LogicalResult mlir::pto::validateA1Capabilities(ModuleOp module)
                     if (locationOf(operand) != AddressSpace::VEC || (tile.getBLayoutValueI32() != 0 && !packed))
                         return reject("A1 vector arithmetic requires row-major Vec or packed-column operands.");
                 }
+        if (auto axpy = dyn_cast<TAxpyOp>(op)) {
+            auto src = dyn_cast<TileBufType>(axpy.getSrc().getType());
+            auto dst = dyn_cast<TileBufType>(axpy.getDst().getType());
+            if (!src || !dst || src != dst || !src.getElementType().isF32() ||
+                locationOf(axpy.getSrc()) != AddressSpace::VEC || src.getBLayoutValueI32() != 0 ||
+                src.getValidShape() != src.getShape())
+                return reject("A1 TAXPY requires matching full row-major FP32 Vec tiles.");
+        }
         if (isa<TRowArgMaxOp>(op)) {
             if (op->getNumOperands() != 3)
                 return reject("A1 row argmax requires source, full-size scratch and index destination.");
@@ -2161,38 +2187,44 @@ LogicalResult mlir::pto::validateA1Capabilities(ModuleOp module)
                 return reject("A1 row argmax requires disjoint source, scratch and index storage.");
         }
 
-        if (isa<TRowExpandMulOp, TRowExpandSubOp>(op)) {
+        if (isa<TRowExpandMulOp, TRowExpandSubOp, TColExpandMulOp>(op)) {
             // A1 implements the no-tmp public forms only. General tile checks
             // have already established alignment, static validity and UB bounds.
             if (op->getNumOperands() != 3)
-                return reject("A1 row-expand binary supports the no-tmp form only.");
+                return reject("A1 broadcast binary supports the no-tmp form only.");
             Value values = op->getOperand(0), factor = op->getOperand(1), destination = op->getOperand(2);
             auto src = cast<TileBufType>(values.getType());
-            auto column = cast<TileBufType>(factor.getType());
+            auto factorType = cast<TileBufType>(factor.getType());
             auto dst = cast<TileBufType>(destination.getType());
             const auto shape = dst.getShape();
-            const auto factorShape = column.getShape();
-            const auto factorValid = column.getValidShape();
+            const auto factorShape = factorType.getShape();
+            const auto factorValid = factorType.getValidShape();
             const int64_t elementBytes = vectorElementBytes(dst.getElementType());
             const bool packed = factorShape.size() == 2 && factorShape == factorValid &&
                                 factorShape[0] == shape[0] && factorShape[1] * elementBytes == 32 &&
-                                column.getBLayoutValueI32() == 0 && (shape[1] * elementBytes) % 256 == 0 &&
+                                factorType.getBLayoutValueI32() == 0 && (shape[1] * elementBytes) % 256 == 0 &&
                                 shape[1] * elementBytes / 256 <= 255;
             const bool scalarMul = isa<TRowExpandMulOp>(op) && factorShape.size() == 2 &&
                                    factorValid.size() == 2 && factorShape[1] == 1 &&
                                    factorShape[0] >= shape[0] && factorValid[0] == shape[0] &&
-                                   factorValid[1] == 1 && column.getBLayoutValueI32() == 1;
+                                   factorValid[1] == 1 && factorType.getBLayoutValueI32() == 1;
+            const bool colMultiply = isa<TColExpandMulOp>(op);
+            const bool queryRow = dst.getElementType().isF32() && shape.size() == 2 &&
+                                  shape[0] > 0 && shape[1] >= 64 && shape[1] % 64 == 0 && shape[1] / 8 <= 255 &&
+                                  factorShape.size() == 2 && factorShape == factorValid &&
+                                  factorShape[0] == 1 && factorShape[1] == shape[1] &&
+                                  factorType.getBLayoutValueI32() == 0;
             if (locationOf(values) != AddressSpace::VEC || locationOf(factor) != AddressSpace::VEC ||
                 locationOf(destination) != AddressSpace::VEC ||
                 (!dst.getElementType().isF16() && !dst.getElementType().isF32()) ||
-                src.getElementType() != dst.getElementType() || column.getElementType() != dst.getElementType() ||
+                src.getElementType() != dst.getElementType() || factorType.getElementType() != dst.getElementType() ||
                 src.getShape() != shape || src.getValidShape() != shape || dst.getValidShape() != shape ||
                 src.getBLayoutValueI32() != 0 || dst.getBLayoutValueI32() != 0 ||
                 src.getSLayoutValueI32() != 0 || dst.getSLayoutValueI32() != 0 ||
                 src.getCompactModeI32() != 0 || dst.getCompactModeI32() != 0 ||
-                !(packed || scalarMul) || column.getSLayoutValueI32() != 0 ||
-                column.getCompactModeI32() != 0)
-                return reject("A1 row-expand binary requires full matching FP16/FP32 Vec values and an eligible row operand.");
+                !(colMultiply ? queryRow : (packed || scalarMul)) || factorType.getSLayoutValueI32() != 0 ||
+                factorType.getCompactModeI32() != 0)
+                return reject("A1 broadcast binary requires matching full Vec values and a supported factor layout.");
             // Bounds are physical allocation spans, including factor padding.
             // Require resolved static allocations so unknown aliases fail closed.
             auto allocationSpan = [](Value value, int64_t& begin, int64_t& end) {
@@ -2211,13 +2243,14 @@ LogicalResult mlir::pto::validateA1Capabilities(ModuleOp module)
             int64_t vb, ve, fb, fe, db, de;
             if (!allocationSpan(values, vb, ve) || !allocationSpan(factor, fb, fe) ||
                 !allocationSpan(destination, db, de))
-                return reject("A1 row-expand multiply requires resolved bounded static Vec allocations.");
+                return reject("A1 broadcast binary requires resolved bounded static Vec allocations.");
             const auto overlaps = [](int64_t a, int64_t endA, int64_t b, int64_t endB) {
                 return a < endB && b < endA;
             };
             if (overlaps(fb, fe, vb, ve) || overlaps(fb, fe, db, de) ||
                 (overlaps(vb, ve, db, de) && (vb != db || ve != de)))
-                return reject("A1 row-expand multiply requires disjoint factor storage and exact-or-disjoint value storage.");
+                return reject(colMultiply ? "A1 column multiply requires disjoint factor storage and exact-or-disjoint value storage."
+                                          : "A1 row-expand multiply requires disjoint factor storage and exact-or-disjoint value storage.");
         }
         if (isa<TRowExpandOp, TColExpandOp>(op)) {
             Value source = op->getOperand(0), destination = op->getOperand(1);

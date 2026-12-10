@@ -1,0 +1,46 @@
+// Copyright (c) PyPTO Contributors.
+// SPDX-License-Identifier: LicenseRef-CANN-Open-Software-License-Agreement-2.0
+// RUN: not ptoas --pto-arch=a1 --pto-level=level3 %s -o /dev/null 2>&1 | FileCheck %s
+// Typed production kernel path; compiler fixture, not a device test.
+!metadata = !pto.tile_buf<vec, 1x8xi32, valid=1x8, blayout=row_major, slayout=none_box, fractal=512>
+!page = !pto.tile_buf<mat, 128x128xf16, valid=128x128, blayout=col_major, slayout=row_major, fractal=512>
+module attributes {pto.target_arch = "a1"} {
+  func.func @pa034_nz_bank_oob(%cache: !pto.ptr<f16>, %slots: !pto.ptr<i32>) attributes {pto.entry, pto.kernel_kind = #pto.kernel_kind<cube>} {
+    %zero = arith.constant 0 : index
+    %one = arith.constant 1 : index
+    %four = arith.constant 4 : index
+    %eight = arith.constant 8 : index
+    %sixteen = arith.constant 16 : index
+    %banks = arith.constant 128 : index
+    %s0 = arith.constant 16384 : index
+    %s1 = arith.constant 2048 : index
+    %s2 = arith.constant 256 : index
+    %zero_i32 = arith.constant 0 : i32
+    %physical_limit = arith.constant 33 : i32
+    %address = arith.constant 0 : i64
+    %metadata = pto.alloc_tile addr = %address : !metadata
+    %page = pto.alloc_tile addr = %address : !page
+    %metadata_view = pto.make_tensor_view %slots, shape = [%one, %eight], strides = [%eight, %one] : !pto.tensor_view<?x?xi32>
+    %metadata_part = pto.partition_view %metadata_view, offsets = [%zero, %zero], sizes = [%one, %eight] : !pto.tensor_view<?x?xi32> -> !pto.partition_tensor_view<1x8xi32>
+    pto.tload ins(%metadata_part : !pto.partition_tensor_view<1x8xi32>) outs(%metadata : !metadata)
+    %loaded_physical = pto.tgetval ins(%metadata, %zero : !metadata, index) outs : i32
+    %cache_view = pto.make_tensor_view %cache, shape = [%banks, %eight, %eight, %sixteen, %sixteen], strides = [%s0, %s1, %s2, %sixteen, %one] {layout = #pto.layout<nz>} : !pto.tensor_view<?x?x?x?x?xf16>
+    %lower = arith.cmpi sge, %loaded_physical, %zero_i32 : i32
+    %upper = arith.cmpi slt, %loaded_physical, %physical_limit : i32
+    scf.if %lower {
+      scf.if %upper {
+        scf.for %head_iv = %zero to %four step %one {
+          %physical = arith.index_cast %loaded_physical : i32 to index
+          %head = arith.remsi %head_iv, %four : index
+          %physical4 = arith.muli %physical, %four : index
+          %bank = arith.addi %physical4, %head : index
+          %part = pto.partition_view %cache_view, offsets = [%bank, %zero, %zero, %zero, %zero], sizes = [%one, %eight, %eight, %sixteen, %sixteen] : !pto.tensor_view<?x?x?x?x?xf16> -> !pto.partition_tensor_view<1x8x8x16x16xf16>
+          pto.tload ins(%part : !pto.partition_tensor_view<1x8x8x16x16xf16>) outs(%page : !page)
+        }
+      }
+    }
+    return
+  }
+}
+
+// CHECK: A1 NZ partition must match its Mat tile and prove every offset in bounds.

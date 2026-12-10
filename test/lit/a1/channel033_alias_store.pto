@@ -1,0 +1,26 @@
+// Copyright (c) PyPTO Contributors.
+// SPDX-License-Identifier: LicenseRef-CANN-Open-Software-License-Agreement-2.0
+// RUN: not ptoas --pto-arch=a1 --pto-level=level3 %s -o - 2>&1 | FileCheck %s
+// Compiler admission/codegen fixture only; not a numerical hardware test.
+!words = !pto.tile_buf<vec, 1x256xi32, valid=1x256, blayout=row_major, slayout=none_box, fractal=512>
+!view = !pto.tile_buf<vec, 1x128xi64, valid=1x128, blayout=row_major, slayout=none_box, fractal=512>
+module attributes {pto.target_arch = "a1"} {
+  func.func @channel033_alias_store(%input: !pto.ptr<i32>, %output: !pto.ptr<i64>) attributes {pto.entry, pto.kernel_kind = #pto.kernel_kind<cube>} {
+    %z = arith.constant 0 : index
+    %one = arith.constant 1 : index
+    %nwords = arith.constant 256 : index
+    %n = arith.constant 128 : index
+    %base = arith.constant 0 : i64
+    %words = pto.alloc_tile addr = %base : !words
+    %source = pto.make_tensor_view %input, shape = [%one, %nwords], strides = [%nwords, %one] : !pto.tensor_view<?x?xi32>
+    %in = pto.partition_view %source, offsets = [%z, %z], sizes = [%one, %nwords] : !pto.tensor_view<?x?xi32> -> !pto.partition_tensor_view<1x256xi32>
+    pto.tload ins(%in : !pto.partition_tensor_view<1x256xi32>) outs(%words : !words)
+    %alias = pto.treshape %words : !words -> !view
+    %destination = pto.make_tensor_view %output, shape = [%one, %n], strides = [%n, %one] : !pto.tensor_view<?x?xi64>
+    %out = pto.partition_view %destination, offsets = [%z, %z], sizes = [%one, %n] : !pto.tensor_view<?x?xi64> -> !pto.partition_tensor_view<1x128xi64>
+    pto.tstore ins(%alias : !view) outs(%out : !pto.partition_tensor_view<1x128xi64>)
+    return
+  }
+}
+
+// CHECK: A1 packed channel scale alias is read-only and only supports channel dequantization.

@@ -1,0 +1,32 @@
+// Copyright (c) PyPTO Contributors.
+// SPDX-License-Identifier: LicenseRef-CANN-Open-Software-License-Agreement-2.0
+// RUN: not ptoas --pto-arch=a1 --pto-level=level3 %s -o - 2>&1 | FileCheck %s
+!cache = !pto.tile_buf<mat, 16x768xi8, valid=16x768,
+  blayout=col_major, slayout=row_major, fractal=512>
+!row = !pto.tile_buf<mat, 16x768xi8, valid=1x768,
+  blayout=col_major, slayout=row_major, fractal=512>
+module attributes {pto.target_arch = "a1"} {
+  func.func @gather_row_bad_source_row_rejected(%x: !pto.ptr<i8>) attributes {pto.entry} {
+    %z = arith.constant 0 : index
+    %one = arith.constant 1 : index
+    %m = arith.constant 16 : index
+    %steps = arith.constant 32 : index
+    %rows = arith.constant 160 : index
+    %k = arith.constant 768 : index
+    %vr = arith.constant 1 : index
+    %lane = arith.constant 0 : index
+    %dstcol = arith.constant 0 : index
+    %sr = arith.constant 160 : index
+    %sc = arith.constant 0 : index
+    %addr = arith.constant 0 : i64
+    %cache = pto.alloc_tile addr = %addr : !cache
+    %gm = pto.make_tensor_view %x, shape = [%rows, %k], strides = [%k, %one] : !pto.tensor_view<?x?xi8>
+    %part = pto.partition_view %gm, offsets = [%sr, %sc], sizes = [%vr, %k]
+      : !pto.tensor_view<?x?xi8> -> !pto.partition_tensor_view<1x768xi8>
+    %view = pto.subview %cache[%lane, %dstcol] sizes [16, 768]
+      valid [%vr, %k] : !cache -> !row
+    pto.tload ins(%part : !pto.partition_tensor_view<1x768xi8>) outs(%view : !row)
+    return
+  }
+}
+// CHECK: 'pto.partition_view' op offset+size at dim 0 (161) exceeds static source dim (160)

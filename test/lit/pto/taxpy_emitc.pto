@@ -1,4 +1,5 @@
 // RUN: ptoas --pto-arch=a3 %s 2>&1 | FileCheck %s --check-prefix=A3
+// RUN: not ptoas --pto-arch=a1 %s 2>&1 | FileCheck %s --check-prefix=A1-REJECT
 // RUN: ptoas --pto-arch=a5 %s 2>&1 | FileCheck %s --check-prefix=A5
 
 module {
@@ -17,3 +18,4 @@ module {
 // A3: TAXPY(
 // A5-LABEL: AICORE void taxpy_emitc()
 // A5: TAXPY(
+// A1-REJECT: A1 TAXPY requires matching full row-major FP32 Vec tiles

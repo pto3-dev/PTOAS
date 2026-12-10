@@ -6,7 +6,7 @@
 // INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
 // See LICENSE in the root of the software repository for the full text of the License.
 
-// RUN: not ptoas --pto-arch=a1 %s -o - 2>&1 | FileCheck %s
+// RUN: ptoas --pto-arch=a1 --emit-pto-ir %s -o - | FileCheck %s
 module {
   func.func @partial() {
     %rows = arith.constant 15 : index
@@ -15,4 +15,4 @@ module {
     return
   }
 }
-// CHECK: A1 vector lowering requires static full row-major tile shapes
+// CHECK: !pto.tile_buf<vec, 16x128xf16, valid=15x128>

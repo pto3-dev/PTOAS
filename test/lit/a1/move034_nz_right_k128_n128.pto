@@ -1,0 +1,17 @@
+// Copyright (c) PyPTO Contributors.
+// SPDX-License-Identifier: LicenseRef-CANN-Open-Software-License-Agreement-2.0
+// RUN: ptoas --pto-arch=a1 --pto-level=level3 %s -o - | FileCheck %s
+// Structural transfer fixture; uninitialized tile contents are never numerical evidence.
+!src = !pto.tile_buf<mat, 128x128xf16, valid=128x128, blayout=col_major, slayout=row_major, fractal=512>
+!dst = !pto.tile_buf<right, 128x128xf16, valid=128x128, blayout=row_major, slayout=col_major, fractal=512>
+module attributes {pto.target_arch = "a1"} {
+  func.func @move034_nz_right_k128_n128() attributes {pto.kernel_kind = #pto.kernel_kind<cube>} {
+    %zero = arith.constant 0 : i64
+    %ub = arith.constant 0 : i64
+    %src = pto.alloc_tile addr = %ub : !src
+    %dst = pto.alloc_tile addr = %zero : !dst
+    pto.tmov ins(%src : !src) outs(%dst : !dst)
+    return
+  }
+}
+// CHECK: TMOV(

@@ -1,0 +1,19 @@
+// Copyright (c) PyPTO Contributors.
+// SPDX-License-Identifier: LicenseRef-CANN-Open-Software-License-Agreement-2.0
+// RUN: not ptoas --pto-arch=a1 --pto-level=level3 %s -o /dev/null 2>&1 | FileCheck %s
+// Source-only compiler fixture; no device correctness claim.
+!source = !pto.tile_buf<vec, 8x128xf16, valid=8x128, blayout=row_major, slayout=none_box, fractal=512, pad=0>
+!result = !pto.tile_buf<vec, 16x128xf16, valid=16x128, blayout=row_major, slayout=none_box, fractal=512, pad=1>
+
+module attributes {pto.target_arch = "a1"} {
+  func.func @fill034_bad_overlap() attributes {pto.entry, pto.kernel_kind = #pto.kernel_kind<cube>} {
+    %zero = arith.constant 0 : i64
+    %out_address = arith.constant 32 : i64
+    %src = pto.alloc_tile addr = %zero : !source
+    %dst = pto.alloc_tile addr = %out_address : !result
+    "pto.tfillpad"(%src, %dst) : (!source, !result) -> ()
+    return
+  }
+}
+
+// CHECK: A1 fillpad expansion requires disjoint static aligned bounded allocations.

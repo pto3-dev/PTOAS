@@ -40,7 +40,7 @@ static void populateTensorFamilyPatterns(RewritePatternSet &patterns,
   populateTensorTGatherPatterns(patterns, typeConverter, ctx);
   populateTensorTMinMaxPatterns(patterns, typeConverter, ctx);
   populateTensorTMovPatterns(patterns, typeConverter, ctx);
-  populateTensorTMulPatterns(patterns, typeConverter, ctx);
+  populateTensorTMulPatterns(patterns, typeConverter, ctx, targetArch);
   populateTensorTQuantPatterns(patterns, typeConverter, ctx, targetArch);
   populateTensorTRandomPatterns(patterns, typeConverter, ctx);
   populateTensorTSortPatterns(patterns, typeConverter, ctx);

@@ -1,0 +1,23 @@
+// Copyright (c) 2026 Huawei Technologies Co., Ltd.
+// This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+// CANN Open Software License Agreement Version 2.0 (the "License").
+// Please refer to the License for details. You may not use this file except in compliance with the License.
+// THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+// INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+// See LICENSE in the root of the software repository for the full text of the License.
+
+// RUN: not ptoas --pto-arch=a1 %s -o - 2>&1 | FileCheck %s
+
+!src = !pto.tile_buf<vec, 4x256xf32>
+!dst = !pto.tile_buf<vec, 2x64xf32>
+module attributes {pto.target_arch = "a1"} {
+  func.func @vec_extract() attributes {pto.entry} {
+    %row = arith.constant 3 : index
+    %col = arith.constant 32 : index
+    %src = pto.alloc_tile : !src
+    %dst = pto.alloc_tile : !dst
+    pto.textract ins(%src, %row, %col : !src, index, index) outs(%dst : !dst)
+    return
+  }
+}
+// CHECK: A1 Vec extract offsets must be aligned

@@ -227,6 +227,7 @@ using pto::TAndOp;
 using pto::TAndSOp;
 using pto::TAssignOp;
 using pto::TAxpyOp;
+using pto::TMulAccOp;
 using pto::TBroadcastOp;
 using pto::TCIOp;
 using pto::TCmpOp;
