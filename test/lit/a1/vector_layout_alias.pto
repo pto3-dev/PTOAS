@@ -1,0 +1,46 @@
+// Copyright (c) 2026 Huawei Technologies Co., Ltd.
+// This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+// CANN Open Software License Agreement Version 2.0 (the "License").
+// Please refer to the License for details. You may not use this file except in compliance with the License.
+// THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+// INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+// See LICENSE in the root of the software repository for the full text of the License.
+
+// RUN: ptoas --pto-arch=a1 --pto-level=level3 --enable-insert-sync --a1-optimize-vector-layout %s -o - | FileCheck %s
+
+!batch = !pto.tile_buf<vec, 4x64xf32>
+!row = !pto.tile_buf<vec, 1x64xf32>
+!mat = !pto.tile_buf<vec, 16x64xf32>
+
+// An alias can change the source after extraction. The original snapshot
+// must stay live. An extra add reads the full broadcast tile.
+// CHECK-LABEL: keep_snapshot(
+// CHECK-NOT: PTOAS__A1_ROW_VIEW(
+// CHECK: TEXTRACT(
+// CHECK: TCOLEXPAND(
+// CHECK: TMUL(
+// CHECK: TADD(
+module attributes {pto.target_arch = "a1"} {
+  func.func @keep_snapshot() attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {
+    %a = arith.constant 0 : i64
+    %b = arith.constant 1024 : i64
+    %c = arith.constant 2048 : i64
+    %d = arith.constant 8192 : i64
+    %e = arith.constant 12288 : i64
+    %z = arith.constant 0 : index
+    %i = arith.constant 2 : index
+    %scale = arith.constant 2.0 : f32
+    %source = pto.alloc_tile addr = %a : !batch
+    %row = pto.alloc_tile addr = %b : !row
+    %expanded = pto.alloc_tile addr = %c : !mat
+    %input = pto.alloc_tile addr = %d : !mat
+    %output = pto.alloc_tile addr = %e : !mat
+    pto.textract ins(%source, %i, %z : !batch, index, index) outs(%row : !row)
+    %alias = pto.alloc_tile addr = %a : !batch
+    pto.tmuls ins(%source, %scale : !batch, f32) outs(%alias : !batch)
+    pto.tcolexpand ins(%row : !row) outs(%expanded : !mat)
+    pto.tmul ins(%input, %expanded : !mat, !mat) outs(%output : !mat)
+    pto.tadd ins(%output, %expanded : !mat, !mat) outs(%input : !mat)
+    return
+  }
+}

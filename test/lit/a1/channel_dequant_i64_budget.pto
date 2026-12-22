@@ -8,11 +8,11 @@
 
 // RUN: not ptoas --pto-arch=a1 %s -o - 2>&1 | FileCheck %s
 
-!s = !pto.tile_buf<vec, 20x1024xi64>
+!s = !pto.tile_buf<vec, 21x1024xi64>
 module attributes {pto.target_arch = "a1"} {
   func.func @dequant() attributes {pto.entry} {
     %s = pto.alloc_tile : !s
     return
   }
 }
-// CHECK: fit the 128 KiB UB budget
+// CHECK: fit the 160 KiB UB budget

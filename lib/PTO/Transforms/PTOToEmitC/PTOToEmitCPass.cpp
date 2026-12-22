@@ -11,6 +11,7 @@
 
 #include "PTOToEmitCPatterns.h"
 #include "PTO/Support/A1Target.h"
+#include "PTO/Transforms/A1VectorLayout.h"
 #include "mlir/Interfaces/CallInterfaces.h"
 
 #include "mlir/Target/Cpp/CppEmitter.h"
@@ -1097,6 +1098,8 @@ static inline To ptoas_bitcast(From from) {
 
       RewritePatternSet patterns(ctx);
       populatePTOToEmitCPatterns(patterns, typeConverter, ctx, targetArch);
+      if (targetArch == PTOArch::A1)
+        addA1VectorPatterns(patterns, typeConverter, mop);
 
       // 4. 执行转换
       if (failed(applyPartialConversion(mop, target, std::move(patterns)))) {

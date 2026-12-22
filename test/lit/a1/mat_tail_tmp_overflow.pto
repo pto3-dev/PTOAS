@@ -1,3 +1,11 @@
+// Copyright (c) 2026 Huawei Technologies Co., Ltd.
+// This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+// CANN Open Software License Agreement Version 2.0 (the "License").
+// Please refer to the License for details. You may not use this file except in compliance with the License.
+// THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+// INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+// See LICENSE in the root of the software repository for the full text of the License.
+
 // Copyright (c) PyPTO Contributors.
 // SPDX-License-Identifier: LicenseRef-CANN-Open-Software-License-Agreement-2.0
 // RUN: not ptoas --pto-arch=a1 --pto-level=level3 %s -o - 2>&1 | FileCheck %s
@@ -24,7 +32,7 @@ module attributes {pto.target_arch = "a1"} {
     %qbase = arith.constant 65536 : i64
     %zero = arith.constant 0 : i64
     %rowbase = arith.constant 8192 : i64
-    %tmpbase = arith.constant 127008 : i64
+    %tmpbase = arith.constant 159776 : i64
     %zero_tmp = pto.alloc_tile addr = %tmpbase : !zero_tmp
     %zero_scalar = arith.constant 0.0 : f16
     pto.texpands ins(%zero_scalar : f16) outs(%zero_tmp : !zero_tmp)
@@ -56,5 +64,5 @@ module attributes {pto.target_arch = "a1"} {
     return
   }
 }
-// CHECK: A1 tile address must be static, aligned, and within the 128 KiB UB budget.
+// CHECK: A1 tile address must be static, aligned, and within the 160 KiB UB budget.
 // CHECK-NOT: expected integer

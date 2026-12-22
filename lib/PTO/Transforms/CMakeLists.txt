@@ -72,6 +72,7 @@ add_mlir_dialect_library(PTOTransforms
   ENABLE_AGGREGATION
 
   A1TargetValidation.cpp
+  A1VectorLayout.cpp
   TileFusion/FusionAnalysis.cpp
   TileFusion/FusionOpSemantics.cpp
   TileFusion/PTOPreFusionAnalysis.cpp

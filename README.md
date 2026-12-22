@@ -453,7 +453,7 @@ Unsupported types, layouts, operations, transfer modes and event ID 7 fail
 compilation. Dynamic valid shapes, BF16, atomics, matrix operations, cross-core
 synchronization and persistent execution need separate backend features.
 
-The current memory planner uses the A1 conservative budgets: UB 128 KiB, L1 512 KiB,
+The current A1 profile allows UB 160 KiB, L1 512 KiB,
 L0A/L0B 64 KiB and L0C 256 KiB. Non-vector spaces remain unavailable to this
 first instruction profile. Event IDs 0–6 are compiler-owned; ID 7 is reserved
 for ISA helpers. Local set/wait synchronization runs by default on A1.
@@ -461,6 +461,21 @@ The unified synchronization allocator remains unsupported on A1; use the
 validated local set/wait path or conservative barrier-all mode.
 `--enable-inject-barrier-all-sync` selects the conservative alternative;
 explicitly disabling all automatic synchronization is rejected.
+
+Use `--a1-optimize-vector-layout` with `--enable-insert-sync` only when the
+compiler owns all vector tile offsets. The layout pass examines static, full,
+contiguous UB tiles before inserting synchronization. It can isolate loop
+writebacks in free space and shift a set of aliased buffers together to avoid
+a repeated 512-byte bank phase. Explicit offsets can change. Leave this flag
+off for externally managed layouts.
+
+During EmitC conversion the backend can bind a bounded, full-width FP32 row
+directly to its source. It can lower a broadcast multiply to `TCOLEXPANDMUL`
+and a pair of broadcasts feeding a multiply-accumulate to packed vector
+instructions. The latter requires contiguous FP32 columns, a row count
+divisible by eight and at most 255, and a width divisible by 64 with an
+encodable repeat stride. Unproven bounds, conflicting aliases and additional
+consumers block the respective rewrite. See `test/lit/a1/vector_layout*.pto`.
 
 ```bash
 # Requires the A1 vector implementation from the matching pto-isa branch.

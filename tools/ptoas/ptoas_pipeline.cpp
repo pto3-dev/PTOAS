@@ -12,6 +12,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "PTO/Support/A1Target.h"
+#include "PTO/Transforms/A1VectorLayout.h"
 #include "ptoas_internal.h"
 
 #include "llvm/ADT/StringExtras.h"
@@ -1571,6 +1572,8 @@ static LogicalResult populateMainLoweringPasses(PassManager &pm,
   pm.addPass(pto::createPTOResolveReservedBuffersPass());
   pm.addNestedPass<mlir::func::FuncOp>(pto::createPTORemoveIdentityTMovPass());
 
+  if (state.arch == "a1" && enableInsertSync && !enableUnifiedSync)
+    pm.addNestedPass<func::FuncOp>(pto::createA1VectorLayoutPass());
   appendAutoSyncPasses(pm, state.arch);
 
   // Oracle gates. Read-only apart from diagnostics, and each fails the pipeline on

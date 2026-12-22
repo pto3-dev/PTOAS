@@ -1,0 +1,40 @@
+// Copyright (c) 2026 Huawei Technologies Co., Ltd.
+// This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+// CANN Open Software License Agreement Version 2.0 (the "License").
+// Please refer to the License for details. You may not use this file except in compliance with the License.
+// THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+// INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+// See LICENSE in the root of the software repository for the full text of the License.
+
+// RUN: ptoas --pto-arch=a1 --pto-level=level3 --enable-insert-sync --a1-optimize-vector-layout %s -o - | FileCheck %s
+
+// No private slot fits. Retain the source layout, even though the conversion
+// and its consumer otherwise qualify for isolation.
+// CHECK-LABEL: full_arena(
+// CHECK: = 159744;
+// CHECK-NOT: = 163840;
+// CHECK: TCVT(
+// CHECK: TSTORE(
+!src = !pto.tile_buf<vec, 16x64xf32>
+!dst = !pto.tile_buf<vec, 16x64xf16>
+module attributes {pto.target_arch = "a1"} {
+  func.func @full_arena(%out: !pto.ptr<f16>) attributes {pto.kernel_kind = #pto.kernel_kind<vector>} {
+    %a = arith.constant 0 : i64
+    %b = arith.constant 159744 : i64
+    %z = arith.constant 0 : index
+    %one = arith.constant 1 : index
+    %rows = arith.constant 16 : index
+    %cols = arith.constant 64 : index
+    %view = pto.make_tensor_view %out, shape = [%rows, %cols], strides = [%cols, %one] : !pto.tensor_view<?x?xf16>
+    %part = pto.partition_view %view, offsets = [%z, %z], sizes = [%rows, %cols] : !pto.tensor_view<?x?xf16> -> !pto.partition_tensor_view<16x64xf16>
+    %src = pto.alloc_tile addr = %a : !src
+    scf.for %iv = %z to %rows step %one {
+      %dst = pto.alloc_tile addr = %b : !dst
+      pto.tcvt ins(%src {rmode = #pto<round_mode NONE>, satmode = #pto<saturation_mode OFF>} : !src) outs(%dst : !dst)
+      pto.tstore ins(%dst : !dst) outs(%part : !pto.partition_tensor_view<16x64xf16>)
+      %next = pto.alloc_tile addr = %b : !src
+      pto.tmul ins(%src, %src : !src, !src) outs(%next : !src)
+    }
+    return
+  }
+}
