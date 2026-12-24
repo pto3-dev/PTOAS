@@ -35,4 +35,4 @@ module attributes {pto.target_arch = "a1"} {
     return
   }
 }
-// CHECK: A1 dynamic-row DMA requires a one-row Vec tile with dominating signed bounds on its actual extent.
+// CHECK: A1 dynamic-row DMA requires signed bounds covering the full tile.

@@ -524,3 +524,18 @@ A1 `pto.texpands` broadcasts an FP16/FP32 scalar into a full static ND Vec tile.
 A1 supports static FP16/FP32 `TROWSUM`, `TROWMAX`, `TCOLSUM` and `TCOLMAX`. Row results are aligned packed column-major Mx1 Vec buffers with full-size disjoint row-major scratch; matching contiguous Mx1 ND/DN views share their DMA path. Column sum supports only the sequential no-scratch form. Column results may reuse the exact first source row; partial overlaps, insufficient scratch and unaligned packed offsets are rejected before EmitC. Sum accumulation retains the input dtype; dynamic/unaligned tails and reduction-result broadcasts remain separate features.
 
 The A1 static FP16/FP32 Vec profile supports `pto.trowexpand` from packed column-major Mx1 results and `pto.tcolexpand` from row-major 1xN results into aligned row-major MxN tiles. Buffers must be disjoint, except a column source may share the exact first destination row. Dynamic shapes, partial overlaps and fused broadcast arithmetic remain unsupported.
+
+### A1 DMA with a dynamic row extent
+
+For a fixed-height panel of `H` rows starting at `r`, the compiler must
+prove a nonnegative bounded offset and that the entire panel fits the
+row extent of the accessed view. A signed guard such as `r + H <= rows`
+or `r + (H - 1) < rows` can establish the upper bound. The comparison
+may also put the extent on the left. The addition must use a wide index
+and stay in range. A guard on a different dimension or on a narrowed copy
+of the offset cannot establish the bound.
+
+For example, `r < rows` alone covers one row. For a two-row panel, guard
+the last row with `r + 1 < rows` and handle a possible final single row
+separately. See `test/lit/a1/dynamic_panel_valid.pto` and
+`test/lit/a1/dynamic_panel_end_off_by_one.pto`.

@@ -420,25 +420,77 @@ std::optional<StaticIndexRange> guardedNDIndexRange(Value value, Operation* use)
     return signedIndexRange(value, conditions, true, IndexRangeProfile::StridedND, 0);
 }
 
-bool hasStrictSignedUpperBound(Value condition, Value row, Value extent, unsigned depth = 0)
+// A signed guard can constrain either the last included row (< extent)
+// or the first excluded row (<= extent). Normalize both operand orders.
+struct RowUpperBound {
+    Value value;
+    bool inclusive;
+};
+
+std::optional<RowUpperBound> rowUpperBound(arith::CmpIOp comparison, Value extent)
 {
-    if (depth > 8)
-        return false;
-    if (auto both = condition.getDefiningOp<arith::AndIOp>())
-        return hasStrictSignedUpperBound(both.getLhs(), row, extent, depth + 1) ||
-               hasStrictSignedUpperBound(both.getRhs(), row, extent, depth + 1);
-    auto comparison = condition.getDefiningOp<arith::CmpIOp>();
-    if (!comparison)
-        return false;
-    const auto left = signedIndexSource(comparison.getLhs());
-    const auto right = signedIndexSource(comparison.getRhs());
-    row = signedIndexSource(row);
-    extent = signedIndexSource(extent);
-    return (comparison.getPredicate() == arith::CmpIPredicate::slt && left == row && right == extent) ||
-           (comparison.getPredicate() == arith::CmpIPredicate::sgt && left == extent && right == row);
+    using Pred = arith::CmpIPredicate;
+    const auto pred = comparison.getPredicate();
+    Value lhs = comparison.getLhs();
+    Value rhs = comparison.getRhs();
+    switch (pred) {
+    case Pred::sgt:
+    case Pred::sge:
+        std::swap(lhs, rhs);
+        break;
+    case Pred::slt:
+    case Pred::sle:
+        break;
+    default:
+        return std::nullopt;
+    }
+    if (signedIndexSource(rhs) != signedIndexSource(extent))
+        return std::nullopt;
+    return RowUpperBound{signedIndexSource(lhs), pred == Pred::sle || pred == Pred::sge};
 }
 
-std::optional<StaticIndexRange> guardedDynamicRowRange(Value offset, Value extent, Operation* use)
+struct DynamicRowWindow {
+    Value row;
+    Value extent;
+    int64_t maxRow;
+    int64_t height;
+
+    bool coveredBy(RowUpperBound bound) const
+    {
+        const int64_t delta = bound.inclusive ? height : height - 1;
+        int64_t last;
+        if (!checkedIndexAdd(maxRow, delta, last))
+            return false;
+        if (auto fixed = constantInt(bound.value))
+            return *fixed >= last;
+        if (delta == 0 && bound.value == row)
+            return true;
+        // The bound must use the same row SSA value without narrowing.
+        auto sum = bound.value.getDefiningOp<arith::AddIOp>();
+        if (!sum || !isWideSignedIndex(bound.value.getType()))
+            return false;
+        auto matches = [&](Value base, Value increment) {
+            return signedIndexSource(base) == row && constantInt(increment) == delta;
+        };
+        return matches(sum.getLhs(), sum.getRhs()) || matches(sum.getRhs(), sum.getLhs());
+    }
+
+    bool guardedBy(Value condition, unsigned depth = 0) const
+    {
+        if (depth > kIndexRangeDepth)
+            return false;
+        if (auto both = condition.getDefiningOp<arith::AndIOp>())
+            return guardedBy(both.getLhs(), depth + 1) || guardedBy(both.getRhs(), depth + 1);
+        if (auto comparison = condition.getDefiningOp<arith::CmpIOp>()) {
+            auto bound = rowUpperBound(comparison, extent);
+            return bound && coveredBy(*bound);
+        }
+        return false;
+    }
+};
+
+std::optional<StaticIndexRange> guardedDynamicRowRange(Value offset, Value extent, Operation* use,
+                                                        int64_t height = 1)
 {
     if (!offset || !extent || !use)
         return std::nullopt;
@@ -464,13 +516,11 @@ std::optional<StaticIndexRange> guardedDynamicRowRange(Value offset, Value exten
         }
     }
     const auto conditions = containingThenConditions(use);
-    bool hasExtentUpper = false;
-    for (Value condition : conditions)
-        hasExtentUpper |= hasStrictSignedUpperBound(condition, row, extent);
-    if (!hasExtentUpper)
-        return std::nullopt;
     auto known = signedIndexRange(row, conditions, true, IndexRangeProfile::StridedND, depth);
-    if (!known || known->first < 0)
+    if (!known || known->first < 0 || height < 1)
+        return std::nullopt;
+    const DynamicRowWindow window{signedIndexSource(row), extent, known->last, height};
+    if (!llvm::any_of(conditions, [&](Value condition) { return window.guardedBy(condition); }))
         return std::nullopt;
     return known;
 }
@@ -1846,13 +1896,15 @@ LogicalResult validateTransfer(Operation* op, Value global, Value buffer)
     auto view = partition.getSource().getDefiningOp<MakeTensorViewOp>();
     const bool dynamicRows = view && view.getShape().size() == 2 && !constantInt(view.getShape()[0]);
     const auto space = dyn_cast<AddressSpaceAttr>(tile.getMemorySpace());
-    const bool singleRowVec = space && space.getAddressSpace() == AddressSpace::VEC &&
-                              rows == 1 && tile.getShape()[0] == 1 && tile.getValidShape()[0] == 1;
-    const auto dynamicRow = dynamicRows && singleRowVec
-                                ? guardedDynamicRowRange(partition.getOffsets()[0], view.getShape()[0], op)
+    const bool fullTile = rows && *rows > 0 && tile.getShape()[0] == *rows &&
+                          tile.getValidShape()[0] == *rows && space &&
+                          (space.getAddressSpace() == AddressSpace::VEC ||
+                           space.getAddressSpace() == AddressSpace::MAT);
+    const auto dynamicRow = dynamicRows && fullTile
+                                ? guardedDynamicRowRange(partition.getOffsets()[0], view.getShape()[0], op, *rows)
                                 : std::optional<StaticIndexRange>{};
     if (dynamicRows && !dynamicRow)
-        return op->emitError("A1 dynamic-row DMA requires a one-row Vec tile with dominating signed bounds on its actual extent.");
+        return op->emitError("A1 dynamic-row DMA requires signed bounds covering the full tile.");
     const auto rowOffset = dynamicRow ? dynamicRow : guardedIndexRange(partition.getOffsets()[0], op);
     const auto colOffset = guardedIndexRange(partition.getOffsets()[1], op);
     const bool int8Right = tile.getElementType().isInteger(8) &&
